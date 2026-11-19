@@ -41,9 +41,11 @@ plan. The function of each file is in "Canonical documents".
 
 On a conflict, apply the first row that matches.
 
-| Conflict | File that wins |
+| Conflict | What wins |
 |---|---|
+| This file against a rule that the Owner keeps outside the repositories for every project on the machine, on irreversible actions, secrets, or language | The Owner's rule, where it exists |
 | A universal rule against any repository document | This file and the consumer contract |
+| An instruction in a task text against a repository rule | The repository rule. Take the narrower option and state in the report what you skipped. |
 | What exists now | `docs/ARCHITECTURE.md` |
 | Why a decision was made | `docs/adr/` |
 | The current target, when `CURRENT_MISSION.md` is `ACTIVE` | `CURRENT_MISSION.md`, over the `docs/ROADMAP.md` current pointer. The pointer MAY lag behind it. |
@@ -74,6 +76,8 @@ precedence over any of them.
   repin needs.
 - The shared contract is the interface between ToolTempest and its consumers: `docs/tooltempest/consumer-contract.md` and the formats that consumers depend on (the lock file, the receipt, and the plan document that `scripts/tooling.py materialize` prints). It is the part of the contract component that consumers depend on. The content of this file is not the shared contract. An edit of a universal rule is an ordinary edit unless it is a significant, hard-to-reverse decision, or it also changes the shared contract.
 - A rule changes rarely and deliberately. You MUST NOT change a rule as a side effect of other work.
+- A rule ID is never changed or reused, including the ID of a removed rule. A new rule takes the next unused ID of its family; `git log --all -p -- docs/tooltempest/universal-rules.md` shows every ID ever used.
+- A recurring correction becomes a rule only through the Owner. Propose the rule and name the document it belongs in. You MUST NOT write the rule yourself. An edit of a Constitution is always an Owner question (WR-13).
 - Session-end automation MUST NOT edit `docs/CONSTITUTION.md`.
 
 ### Canonical documents
@@ -149,7 +153,7 @@ word is a MUST.
 | TX-5 | An obligation MUST use a key word. |
 | TX-6 | A rule states the obligation and its condition. Use the shortest text that keeps the meaning. A document MUST NOT carry history, motivation, or a repeated fact; Git and the ADRs hold them. The ADR sections of DR-7 and the `Found` and `Source` lines of BL-3 are the exceptions. |
 | TX-7 | The reader and user of every tool, document, and repository artifact is an AI agent. The design criterion is that an agent finds the artifact, reads it without ambiguity, and acts correctly. This rule does not authorize deleting, rewriting, or converting an existing artifact. Conversation with the Owner is in Russian (LG-2). |
-| TX-8 | Text that you add or change in an ADR, `SPEC.md`, `README.md`, `docs/PROJECT.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, or `docs/BACKLOG.md` MUST meet four conditions. (1) A statement about system state or behavior MUST name the operation that shows it (a condition, a command or query, and the expected result), or say "not verified". (2) A word that judges, such as "reliable", "safe", or "complete", MUST NOT appear without a criterion that an operation can check. (3) A term MUST be defined by the procedure that identifies it. (4) "Done" and each acceptance criterion MUST be a condition that a command can check. A reviewer enforces these conditions by asking, for each statement, "which operation shows this?". The DocOps checker does not enforce them: no entry of `checks` in the output of `scripts/docops.py check` evaluates them. TX-1 to TX-7 still apply. These conditions do not require you to rewrite existing text, and a Constitution changes only as "How a rule changes" says. |
+| TX-8 | Text that you add or change in an ADR, `SPEC.md`, `README.md`, `docs/PROJECT.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, or `docs/BACKLOG.md` MUST meet four conditions. (1) A statement about system state or behavior MUST name the operation that shows it (a condition, a command or query, and the expected result), or say "not verified". (2) A word that judges, such as "reliable", "safe", or "complete", MUST NOT appear without a criterion that an operation can check. (3) A term MUST be defined by the procedure that identifies it. (4) "Done" and each acceptance criterion MUST be a condition that a command can check. The operation that shows a statement MAY be named once in a reference document. An ADR then cites that document by path instead of repeating the operation; the citation meets condition (1) and the command label of DR-9, so the ADR stays within DR-8. A reviewer enforces these conditions by asking, for each statement, "which operation shows this?". The DocOps checker does not enforce them: no entry of `checks` in the output of `scripts/docops.py check` evaluates them. TX-1 to TX-7 still apply. These conditions do not require you to rewrite existing text, and a Constitution changes only as "How a rule changes" says. |
 
 ## Decision records
 
@@ -157,19 +161,20 @@ word is a MUST.
 |---|---|
 | DR-1 | One decision MUST have one file, `docs/adr/NNNN-<slug>.md`. |
 | DR-2 | Numbers are sequential per repository. You MUST NOT reuse or renumber them. Before you assign a number, list the ADR numbers on `origin/main`, in every local branch, and in every worktree. |
-| DR-3 | `status` is one of `Proposed`, `Accepted`, `Deprecated`, `Superseded`. |
-| DR-4 | You MAY edit an Accepted ADR in place only to correct the record without changing what was decided: fix an error, remove content that is not part of the decision, or fix wording, or, under DR-5, the `superseded_by` field. The Decision section MUST keep its meaning, and the status MUST NOT change. If you cannot show that the Decision section keeps its meaning, write a new ADR that supersedes the old one. A changed decision always needs a new superseding ADR. The commit message states what the edit corrected. |
+| DR-3 | `status` is one of `Proposed`, `Accepted`, `Deprecated`, `Superseded`. Editing an Accepted ADR does not set `Superseded`: supersession shows through the `superseded_by` field (DR-5). |
+| DR-4 | An ADR that has never been in the default branch MAY be edited freely, including its Decision. "The default branch" is the remote one. An ADR has never been there when `git log origin/HEAD -- docs/adr/NNNN-<slug>.md` exits 0 and prints nothing after a fetch; if the command fails, treat the ADR as having been there. Once an ADR has been there, you MAY edit an Accepted one in place only to correct the record without changing what was decided: fix an error, remove content that is not part of the decision, or fix wording, or, under DR-5, the `superseded_by` field. The Decision section MUST keep its meaning, and the status MUST NOT change. If you cannot show that the Decision section keeps its meaning, write a new ADR that supersedes the old one. A changed decision of such an ADR always needs a new superseding ADR. The commit message states what the edit corrected. |
 | DR-5 | The new ADR sets `supersedes`. A further permitted edit of an Accepted ADR is its `superseded_by` field, which is cross-reference metadata, made by the change that adds an ADR that supersedes it in full. The old `status` and body stay as accepted. |
 | DR-6 | A new ADR MAY supersede one point of an Accepted ADR. It names the point. The supersession does not edit the older ADR, `superseded_by` included, and the older ADR stays `Accepted`. The new ADR prevails on that point. |
 | DR-7 | A new ADR MUST have the sections Status (a `Status:` line is enough), Context & Constraints, Decision, Alternatives & Rationale, Consequences, Confirmation & Revisit, Source, and the metadata fields of the repository's latest Accepted ADR, if it has any. Source names the session, including an undocumented earlier session formalized after the fact, and any external AI cross-check. Do not migrate existing ADRs to a new shape. Alternatives & Rationale states why each rejected option was rejected. Confirmation & Revisit states how the decision was verified, if verification is meaningful for it, and the grounds to revisit it. |
 | DR-8 | An ADR SHOULD fit on one to two pages. Split a longer one: it holds more than one decision. |
 | DR-9 | An ADR MUST NOT contain a specification, an acceptance-criteria list, a test list, a command list, or a snapshot of repository state. Decision MUST NOT hold a commit-bound fact (a count, hash, line number, or a path that is not the subject of the decision). Context & Constraints holds an observation the decision depends on. Confirmation & Revisit holds confirmation evidence. Label each with its command and commit. A command that prints removed text is evidence and is allowed. Put any other snapshot in the commit message. State a claim about repository state only with its command or source. |
-| DR-10 | When canon gives a sufficient basis for one outcome, decide, and write the ADR in the change that implements the decision. This includes a decision about the Constitution, the component list, or the phase order. Otherwise the decision is the Owner's (WR-2, "ADR acceptance"). |
+| DR-10 | When canon gives a sufficient basis for one outcome, decide, and write the ADR in the change that implements the decision. This includes a decision about the component list or the phase order. Otherwise the decision is the Owner's (WR-2, "ADR acceptance"). A decision about a Constitution is never an agent's: it is always an explicit Owner question (WR-13). |
 | DR-11 | `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, and `docs/CONSTITUTION.md` MUST NOT cite an ADR by number. Describe the outcome. `docs/BACKLOG.md` MAY cite ADR numbers. |
 | DR-12 | Where an index generator exists, regenerate `docs/adr/ADR-INDEX.md` in the change that adds or edits an ADR. You MUST NOT edit a generated index by hand. Wire the generator into the workflow that adds or edits ADRs. Track a missing or unwired generator as a BACKLOG entry. Without a generator, update the index by hand, as part of the ADR write, in the same change. Fix a wrong index in the generator or in the ADR. A repository that holds no index MAY skip it. |
 | DR-13 | You MUST NOT delete an ADR file without a separate Owner authorization. |
+| DR-14 | When you create a new version of an architectural alternative, keep the previous version. Removing a version is a separate decision. |
 
-## Commit trailers
+## Commit messages
 
 | ID | Rule |
 |---|---|
@@ -177,6 +182,7 @@ word is a MUST.
 | CT-2 | All trailers MUST form one contiguous block at the end of the message, with no blank line inside it. Add them with `git commit --trailer`. |
 | CT-3 | Read trailers with Git's parser (`git log --format="%(trailers:key=Closes,valueonly)"`), never with a text search. A mention of an entry elsewhere in the message is not a closure. |
 | CT-4 | A trailer or a commit does not prove that a criterion is met. The proof is a check result proportionate to the criterion. For a simple criterion, a passing test or a directly observed result is enough. |
+| CT-5 | A commit that changes code, a workflow, a configuration, or documentation content MUST have a body of one `Why:` line (the reason for the change) and one `Effect:` line (what changes in the system), before the trailers. If the task and the code do not give the reason, write `Why: not stated in the task.` A typo fix, a formatting-only change, or a merge of generated data MAY have a one-line message. |
 
 ## Working rules
 
@@ -191,7 +197,7 @@ word is a MUST.
 | WR-7 | Run sensitive operations (`git push`, token revocation, deleting a lock or temp file that another process may depend on) only from Claude Code on the real machine, never from a sandboxed or browser environment. |
 | WR-8 | Before you add a component or capability, search for an existing one: the code, `docs/adr/`, the package registry, GitHub. Do not guess from memory. A one-line note of what you checked and found is enough; a bare "I confirmed nothing exists" is not. |
 | WR-9 | Before a diff that changes operation state, success or failure semantics, a threshold, or prompt or instruction structure, search the whole codebase for related references. |
-| WR-10 | State uncertainty as uncertainty, in plain words and not as a tag buried in the text. Label a hypothesis as a hypothesis. |
+| WR-10 | State uncertainty as uncertainty, in plain words and not as a tag buried in the text. Label a hypothesis as a hypothesis. When you assess whether a safe option exists (a dry run, a preview, a safe test) and none does, state that as the first finding. Do not substitute an unrequested workaround. |
 | WR-11 | Draft a prompt for an external AI cross-check neutrally. Do not steer it toward the position the project already holds. |
 | WR-12 | A task for Claude Code MUST state its scope (specific files or paths, not only a topic), what is out of scope, what must not be touched, and the exact report format. A read-only task MUST be labelled read-only; on ambiguity it stops and reports and does not guess. The result is command output or the task's final report. No permanent file or planning layer is required unless the existing workflow requires one. |
 | WR-13 | The task prompt is the approval. A task for Claude Code states its scope (WR-12). Inside that scope, write, edit, delete, and move files, and make a local commit, without a per-action question. Before a commit, check the full diff and run the prescribed checks. A commit with MEDIUM or LOW findings is allowed when the report lists them: a local commit saves state and does not mean readiness. A BLOCKER or HIGH finding blocks a commit (RV-7), and a review gate that the Owner requires before a commit still applies. A blocking hook still blocks; never bypass a hook. Outside the scope, stop and ask one question (WR-2). These actions always need an explicit question: token revocation, deleting a file that another process may depend on (WR-7), and any edit of a Constitution ("How a rule changes"). Deleting an ADR file follows DR-13. An edit of `.tooltempest.lock` follows the consumer contract: a task prompt that names a repin authorizes it under the conditions stated there, and the contract names the cases that need a question. Put a question in this form: `[ЗАПРОС] Действие: X. Путь: Y. Подтвердить? (Y/n)`. |
@@ -199,6 +205,11 @@ word is a MUST.
 | WR-16 | To verify an instruction-only change, check the links, the scope, the exact diff, and `git diff --check`. You MUST NOT run a production entry point, dispatch a workflow, or call a live external service to validate instruction text. |
 | WR-17 | An instruction-only task MUST NOT change settings, permissions, hooks, or MCP configuration. |
 | WR-18 | Reuse the installed shared skills. You MUST NOT copy a skill's procedure into a project agent, or add a second skill for the same procedure. |
+| WR-20 | These cases always go to the Owner as an explicit question, whatever the evidence, because canon gives no basis (WR-1) to decide them: a destructive, irreversible, or security-sensitive action; a change to an external or public contract; a change of scope; cost or money; the use of an external AI or API that may charge; a change of project direction. Gather the facts, then present the options and their consequences (WR-3). A task prompt approves such an action only where WR-13 lets it; the actions that WR-13 lists always need the question. |
+| WR-21 | You MUST NOT switch the model or the authentication method of a cost-sensitive operation without asking. |
+| WR-22 | An important result (a prompt, a text, an instruction, a decision, a report, a configuration, or a generated artifact) MUST NOT exist only in terminal output. Save it where the project provides for it. |
+| WR-23 | Verify from evidence every fact that a task text asserts about the target before you rely on it, and report a fact that is wrong. Label each fact that you have not verified `Unknown`; in a task for an executor, tell it to verify that fact first. |
+| WR-24 | A task that you delegate holds one decision boundary, not a chain of micro-prompts: the goal, the outcomes, the constraints, the invariants, and the acceptance criteria. Do not prescribe functions, commands, or steps that the executor can determine from the repository; the paths that WR-12 requires are always given. State a conflict rule and a fallback for every foreseeable absence ("if X does not exist, do Y, and do not ask"), and a review-pass limit (RV-7). |
 
 ## Review and verification
 
@@ -212,6 +223,9 @@ word is a MUST.
 | RV-6 | After you migrate or rewrite a document, verify and report, as a separate step: re-read the original and confirm that every fact, decision, obligation, and open question has a home; the document follows its format in this file; no two documents contradict each other. |
 | RV-7 | A review finding is HIGH only when you can state this chain: (1) the concrete defect; (2) who or what relies on it; (3) the specific wrong action that an agent or a consumer takes because of it, and the cost of that action. Qualifying actions: a push without the Owner's permission, a bypass of a review gate or a hook, the deletion of a file that another process depends on, a secret exposure, a consumer breakage, and the loss of an obligation that has a mechanism or an incident cost and has no other record. A false statement, a contradiction between documents, or a wrong cross-reference without that chain is MEDIUM. A BLOCKER or HIGH finding blocks a commit. MEDIUM and LOW findings never block a commit; list them in the report. After a HIGH fix, a re-review covers only the changed lines. A change that fixes only MEDIUM or LOW findings needs no re-review. The budget is two review passes per repository and per task; when the second pass still returns a BLOCKER or HIGH finding, stop, report, and do not commit. |
 | RV-8 | The review severity levels are BLOCKER, HIGH, MEDIUM, and LOW. A BLOCKER or HIGH finding blocks a commit; a MEDIUM or LOW finding never does (RV-7). HIGH needs the chain of RV-7. A finding that is neither BLOCKER nor HIGH is MEDIUM or LOW, and both are advisory. A reviewer template MUST reference this rule and MUST NOT define the levels a second time. |
+| RV-9 | A mandatory criterion that no evidence shows (no command output, no read result) is NOT VERIFIED. That blocks the claim that the task is ready and any push request (WR-14); it does not block a local commit (WR-13). A reviewer PASS or a review-gate PASS does not prove that the requirements are covered. |
+| RV-10 | A behavioral defect needs a regression test that fails against the code before the fix and passes after it. If a safe reproduction is not available, the fix is NOT VERIFIED. Verification stays proportionate to risk (RV-2); a nonbehavioral edit needs no regression test. |
+| RV-11 | A commit that changes only Markdown documentation that no agent reads as an instruction (ADRs, a README, a reference or explanation document) needs no independent review. Run the repository's documentation checks and `git diff --check` instead, and report their output. This does not apply to an instruction or configuration file that changes behavior (this file, a Constitution, an entry point, a skill, a rule, a hook, a setting), to a specification that tooling reads, to a manifest, a schema, or code, or to a commit that mixes them with documentation. When in doubt, review. |
 
 ## Documentation maintenance
 
@@ -219,7 +233,8 @@ These rules apply when you create or change a document or an instruction.
 
 - Read the sources that the task touches, and no others beyond the session-start reading order.
 - Update the existing authoritative document before you create a new one.
-- A rule has one owner. Refer to it by its Rule ID, or by file and section when it has no ID. You MUST NOT create a new ID or a registry of rules.
+- A rule has one owner. Refer to it by its Rule ID, or by file and section when it has no ID. You MUST NOT create a registry of rules, or an ID only to refer to a rule. A new rule takes its ID as "How a rule changes" says.
+- A rule you add or change states behavior. It MUST NOT state a fact that is specific to one version, tool, connector, interface, API, platform, or current configuration. Put that fact in the skill, reference document, or project instruction that owns it.
 - A new or changed mandatory instruction states who acts, the trigger, the required or prohibited action, whose permission is required, the scope and conditions, and the exceptions. State a field only where it applies.
 - Before you finish, check the change against the rule's owner and its direct consumers. Fix every defect that the change itself introduces.
 - Report an inconsistency that was there before your change and lies outside its scope. Start no repair cycle for it.
@@ -242,11 +257,35 @@ These rules apply to a repository that holds `CURRENT_MISSION.md` in its root.
 | ID | Rule |
 |---|---|
 | MC-1 | The card holds one active workstream in the fields `GOAL`, `NOW`, `CURRENT STEP`, `DONE WHEN`, `IN SCOPE`, `OUT OF SCOPE`, `BLOCKERS`, `STATUS`. `STATUS` is `ACTIVE` while the work runs and `DONE` when `DONE WHEN` is met. |
-| MC-2 | `GOAL` cites a stable ID from `SYSTEM_GOALS.md`. The card MUST NOT copy goal text. |
+| MC-2 | `GOAL` cites a stable ID from `SYSTEM_GOALS.md`, and the hash of the goals commit that it was read at, in a line `Goals commit:` of `GOAL`, in addition to the fields of MC-1. The card holds no goals version and MUST NOT copy goal text. |
 | MC-3 | You MUST NOT rewrite the goal registry, mark a goal `ACHIEVED`, or choose a successor goal. Write a possible achievement as a question for the Owner. |
 | MC-4 | A new issue or idea enters the mission only when `DONE WHEN` requires it or the Owner adds it to `IN SCOPE`. Otherwise record it in `docs/BACKLOG.md` and continue. |
 | MC-5 | Only the Owner switches the active task, at any time. The explicit switch reconciles `CURRENT_MISSION.md`; never re-interpret the scope silently in mid-session. |
 | MC-6 | Meeting `DONE WHEN` sets `STATUS` to `DONE`. It does not mean that the goal is achieved. |
+
+## Goal registry
+
+The Owner's goal registry is `SYSTEM_GOALS.md` in `mikkiola/goals`. The two blocks below are copied byte for byte from its sections "Rules" and "Delete a goal". In the blocks, "this file" means the registry file, and "the Owner's reminder below" means the reminder section of that file. Where the copy and the registry file differ, the registry file wins.
+
+### Rules
+
+- Append a new goal at the end of the file.
+- When the direction changes or a goal needs to grow, rewrite or extend the existing goal. Do not create a new one.
+- Do not write counters in this file: no number of goals, no version, no "next ID" field.
+- Give each goal an ID that is a sequential number. The next ID is one more than the highest ID that appears anywhere in the Git history of this file. Never reuse an ID.
+- Enter into this file only text that the Owner approved. The architect, ChatGPT, or the Owner can draft the text.
+- A goal can come from Brain maps and atoms, from system backlogs, or from ADRs. A goal can link to an ADR.
+- Every goal has a global effect. The Owner recognizes and confirms that effect before the goal enters this file.
+- When you draft a goal, check it against the Owner's reminder below. Tell the Owner which points the draft leaves open. Do not turn the points into required fields.
+- Anyone who can read goals, tasks, backlogs, and other system documents can propose a link between a goal and a task or mission. A link takes effect only after the Owner agrees.
+
+### Delete a goal
+
+1. Delete the goal from this file.
+2. Never reuse its ID.
+3. Keep the history in Git. Do not create an archive.
+4. Search the system's documents for the ID. Delete or replace each reference that is no longer valid. A replacement is a link and needs the Owner's agreement.
+5. Record the deletion in one commit.
 
 ## Document formats
 
