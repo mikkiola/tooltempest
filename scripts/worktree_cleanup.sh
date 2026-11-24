@@ -7,7 +7,8 @@
 # printed by `git worktree list` of that repository, without a leading slash. The script matches it as plain text against the
 # end of each path after a `/`, so it starts at a path component (`wt` matches `.../wt` and never `.../awt`, and a leading
 # slash matches nothing) and cannot contain `|`. Exactly one worktree must match, otherwise the run stops. A matching path
-# that contains a backslash also stops the run.
+# that contains a backslash also stops the run. The repository field names a directory below TT_WORKSPACE; a `..` component
+# in it would leave TT_WORKSPACE and stops the run.
 # Blank lines and lines starting with # are ignored. Environment (all required except TT_VSCODE_STORAGE):
 #   TT_WORKSPACE        directory that holds the repositories named in the worklist
 #   TT_BACKUP_DIR       (required, but not a gate) directory with <repo>/backup-branches.bundle for each
@@ -18,15 +19,15 @@
 #                       a worktree named there is in use. The file must exist.
 #
 # It removes a worktree and its branch only when every gate passes. Nothing is guessed, and the script never uses a
-# force option (`git worktree remove` and `git branch -d` only). A dry run runs every check and prints the planned
-# commands; it changes nothing. A gate failure has one of two effects.
+# force option (`git worktree remove`, and `git update-ref -d` with the verified tip as the expected value). A dry run
+# runs every check and prints the planned commands; it changes nothing. A gate failure has one of two effects.
 #
 # Run stops: the whole run ends at once (STOP, exit 1; exit 2 for the usage cases), in a dry run as well. Nothing more
 # is removed. Except for the last one, they are checked for every item before any item is gated:
 #   - a mode that is not dry or apply, a worklist that is not a readable file or holds no item, or a missing required
 #     variable (TT_WORKSPACE, TT_BACKUP_DIR, TT_SCRATCH_PREFIX);
-#   - a worklist item that does not have exactly four non-empty fields, or whose expected head is shorter than 7
-#     characters;
+#   - a worklist item that does not have exactly four non-empty fields, whose repository field has a `..` component, or
+#     whose expected head is shorter than 7 characters;
 #   - a missing VS Code storage file;
 #   - an item whose path does not resolve to exactly one entry of `git worktree list` of its repository (the path comes
 #     from that list, never from a prefix), a resolved path that contains a backslash or does not start with
@@ -34,26 +35,36 @@
 #   - apply only: the path still exists after `git worktree remove` returned 0.
 #
 # Item gates: an item that fails one is skipped and reported, and the run goes on. Per item, in this order:
-#   1. the directory exists and is not empty (an empty directory is reported with the command that prunes it; the
-#      script never prunes);
+#   1. the directory exists; the registered path is its physical path, so no symlink stands in the path or in one of its
+#      parents (the checks and the deletion then work on one directory); the path holds only printable ASCII characters
+#      (ps and lsof print any other character differently in each locale); and the directory is not empty (an empty
+#      directory is reported with the command that prunes it; the script never prunes);
 #   2. the path is not named in the VS Code storage file (a worktree named there is in use);
 #   3. `ps` and `lsof` ran with exit 0 and printed output; otherwise every item that reaches this gate is skipped (the
 #      process gate fails closed);
 #   4. no process uses the worktree. A process does when its command line holds the path or the name of its session
-#      directory (field 6 of the path split on `/`), or when one of its open files or its working directory is the path or
-#      below it. A longer name does not match: the path counts only when the next character cannot continue a file name
+#      directory (field 6 of the path split on `/`), or when a row of the open-file list (an open file or the working
+#      directory) holds the path; the match is conservative, see "What a pass does" below. A longer name does not match:
+#      the path counts only when the next character cannot continue a file name
 #      (the end, `/`, or any character except a letter, a digit, and . _ - + @ % ~), and the session directory name only
 #      when neither the character before it nor the one after it can. A process in `wt2` or `radar-wt` does not use `wt`,
 #      and a session directory name that is followed or preceded by such a character (`SID.old`, `x-SID`) is another name.
 #      The path is not tested on its left: a command line that holds it inside a longer absolute path still counts. A path
 #      with no sixth component has no session directory name: every row of the process table then counts, so the gate
-#      stays closed;
+#      stays closed. The exit status of the two filters is read: a filter that fails skips the item, like a `ps` or `lsof`
+#      that fails. A multibyte character in another process's row cannot stop a filter: the test for "can continue a name"
+#      is a lookup in a fixed list of ASCII characters, so such a character ends the name (the row blocks);
 #   5. HEAD is the expected head;
 #   6. HEAD is an ancestor of origin/main, so the branch holds no commit that is not integrated;
-#   7. `git status --ignored` shows nothing but `!!` entries that the allowlist below names: caches, and the installed
-#      payload of a ToolTempest pin (scripts/, schemas/, docs/tooltempest/ and the receipt; each file is named in the
-#      allowlist below, and the distribution tests fail when MANIFEST.txt lists an installed file that the allowlist
-#      lacks). A modified, staged or untracked entry, and an ignored entry that is not allowlisted, block the item;
+#   7. no index entry carries a flag that hides a change from `git status` (`git ls-files -v` shows every entry as `H`:
+#      assume-unchanged and skip-worktree entries block the item, and so does a sparse checkout, which uses the latter);
+#      and `git status --ignored`, run with --untracked-files=normal and --ignore-submodules=none whatever the
+#      configuration says and with its exit status read, shows nothing but `!!` entries that the allowlist below names:
+#      caches, and the installed payload of a ToolTempest pin (scripts/, schemas/, docs/tooltempest/ and the receipt;
+#      each file is named in the allowlist below, and the distribution tests fail when MANIFEST.txt lists an installed
+#      file that the allowlist lacks). A modified, staged or untracked entry, an ignored entry that is not allowlisted,
+#      and an allowlisted ignored directory that holds a `.git` or an `objects` entry at any depth (a nested repository,
+#      a bare repository, another worktree, a submodule) block the item;
 #   8. the branch exists and its tip is the expected head;
 #   9. `git rev-list --count origin/main..BRANCH` is 0 (a second check of the branch itself).
 #
@@ -62,7 +73,11 @@
 # after the last slow step and just before the removal (a failure skips the item "at apply time"); then `git worktree
 # remove` (a refusal skips the item); then it checks that the path is gone (run stop, above), that the branch still
 # exists, that its tip is the one before the removal, and that no worktree has it checked out (a failure skips the item
-# and leaves the branch as it is); then `git branch -d` (a refusal skips the item).
+# and leaves the branch as it is; so does a Git command of these checks that exits non-zero: its status is never read as
+# "the branch is not checked out" or as "vanished"); then a compare-and-delete of the branch ref, `git update-ref -d
+# refs/heads/BRANCH TIP`, which Git refuses when the ref no longer holds the verified tip (a refusal skips the item and
+# leaves the branch); then it removes the `branch.NAME` section of the configuration, which `update-ref` leaves behind (a
+# failure prints a LEFTOVER line; it adds no skip and no exit code).
 #
 # A backup bundle is not a gate and never authorizes removal: a branch with commits outside origin/main is refused
 # whatever the bundle holds. The script does not check who runs it.
@@ -73,26 +88,46 @@
 # (for example through the worklist path) therefore blocks the item: start the script so that its parent does not.
 #
 # What a pass does and does not establish:
-#   - Gate 7 passes an ignored entry that the allowlist names. A modified, staged or untracked entry, and an ignored entry
-#     that the allowlist does not name, block the item.
-#   - Gate 4 is a point-in-time check, not a guarantee. The process table and the open-file list are read once at the
-#     start of the run (a dry run decides on that reading) and, in apply mode, once more for each item just before
-#     `git worktree remove`; that last reading authorizes the removal. A process that starts after it is not detected,
-#     and neither is a process that holds nothing in the worktree and names neither the path nor the session directory.
-#   - A partial outcome is possible. When `git worktree remove` has exited 0 and then the branch tip has changed, another
-#     worktree has the branch checked out, or `git branch -d` refuses, the worktree is removed and the branch stays; if the
-#     branch has vanished, the script only reports that. After its `=== [R] PATH` heading line, such an item prints, in this
-#     order: the two lines of the process reading taken just before the removal; the command line
-#     `$ git -C REPO worktree remove PATH` and the line `[exit 0]` followed by Git's output (normally none); for a
-#     `git branch -d` refusal, also the command line `$ git -C REPO branch -d BRANCH` and `[exit N]` with Git's message;
-#     and a SKIP line. The other three cases print nothing between the `[exit 0]` line and their SKIP line. The script goes
-#     on with the next item, lists the item under `=== skipped:` in its last lines, and exits 0. The directory and Git's
-#     registration of the worktree are gone. The test suite reproduces the `git branch -d` refusal (a tip that is in
-#     origin/main while the repository's own main is behind it); the other cases are read from the code.
+#   - Gate 4 is conservative, not exact. It blocks when the path or the session directory name stands in a row of the
+#     process table or of the open-file list with a character after it that cannot continue a name. That covers a process
+#     in the worktree, and also a row that only holds the path inside a longer path, in a quoted option, after a comma or a
+#     space, or before a non-ASCII byte. It does not block a longer name (`wt2`, `radar-wt`). A block is no proof that a
+#     process works in the worktree; a pass is no proof that none does.
+#   - Gate 4 rests on `ps` and `lsof` exiting 0 and printing output. Whether that output is complete (every process,
+#     every open file, the processes of other users) is not verified. A process that holds nothing in the worktree and
+#     names neither the path nor the session directory is not seen.
+#   - Every check is a point-in-time check, and the script takes no lock. The process table and the open-file list are
+#     read once at the start of the run (a dry run decides on that reading) and, in apply mode, once more for each item
+#     just before `git worktree remove`; that last reading authorizes the removal. A process that starts after it, and a
+#     commit, a file or a symlink that appears after the check of its gate and before the removal, are not detected.
+#   - The branch is deleted by a compare-and-delete at the tip that the gates verified (apply mode stops at the item if the
+#     tip is not the expected head, and the re-check after the removal compares the tip again), so a branch whose tip changed
+#     after that is never deleted: the ref stays and the item is skipped. `git branch -d` and its merged-into-HEAD check are
+#     not used: the tip's ancestry in origin/main (gate 6) is the criterion, and it is checked once. `update-ref` does not
+#     refuse a branch that another worktree has checked out; the check after the removal does, and a failure of that check
+#     (a non-zero exit of the listing) skips the item too.
+#   - Gate 7 passes an ignored entry that the allowlist names. A modified, staged or untracked entry, and an ignored
+#     entry that the allowlist does not name, block the item. The index flags, `--untracked-files=normal` and
+#     `--ignore-submodules=none` close the ways to hide a change from `git status` that were reproduced; other settings
+#     that change how Git compares files (`core.fsmonitor`, `core.fileMode`, filters) are not neutralized and not
+#     verified. A nested repository is found by a `.git` or `objects` entry; a directory with such a name that is no
+#     repository also blocks.
+#   - A partial outcome is possible. When `git worktree remove` has exited 0 and then the branch tip has changed,
+#     another worktree has the branch checked out, or the compare-and-delete fails, the worktree is removed and the
+#     branch stays; if the branch has vanished, the script only reports that. After its `=== [R] PATH` heading line,
+#     such an item prints, in this order: the two lines of the process reading taken just before the removal; the
+#     command line `$ git -C REPO worktree remove PATH` and the line `[exit 0]` followed by Git's output (normally
+#     none); for a failed compare-and-delete, also the command line `$ git -C REPO update-ref -d refs/heads/BRANCH TIP`
+#     and `[exit N]` with Git's message; and a SKIP line. The other three cases print nothing between the `[exit 0]`
+#     line and their SKIP line. The script goes on with the next item, lists the item under `=== skipped:` in its last
+#     lines, and exits 0. The directory and Git's registration of the worktree are gone. The test suite reproduces the
+#     failed compare-and-delete (a tip that moves right before the deletion), the branch checked out in another
+#     worktree, and the failure of each Git command of the checks after the removal; the vanished branch and the tip
+#     that changed at the re-check are read from the code.
 #   - The allowlist matches the paths that `git status --ignored` prints, not the content behind them. Git prints a
-#     wholly ignored directory as one entry, and an allowlisted path covers every file inside it. Such a file is not read,
-#     compared or counted as a change, and `git worktree remove` does not count an ignored file either, so the file is
-#     deleted with the worktree.
+#     wholly ignored directory as one entry, and an allowlisted path covers every file inside it, except a `.git` or an
+#     `objects` entry (gate 7). Such a file is not read, compared or counted as a change, and `git worktree remove` does
+#     not count an ignored file either, so the file is deleted with the worktree.
 # bash 3.2 safe.
 export GIT_OPTIONAL_LOCKS=0
 MODE=${1:-dry}; [ "$MODE" = dry ] || [ "$MODE" = apply ] || { echo "usage: $0 dry|apply WORKLIST"; exit 2; }
@@ -129,6 +164,7 @@ ITEMS=$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$WORKLIST")
 while IFS='|' read -r f1 f2 f3 f4 f5; do
   [ -n "$f1" ] && [ -n "$f2" ] && [ -n "$f3" ] && [ -n "$f4" ] && [ -z "$f5" ] && [ "${#f3}" -ge 7 ] \
     || die "malformed worklist item (need repo|path suffix|head of 7+ characters|branch): $f1|$f2|$f3|$f4${f5:+|$f5}"
+  case "/$f1/" in */../*) die "the repository field leaves TT_WORKSPACE (a '..' component): $f1";; esac
 done <<WL_EOF
 $ITEMS
 WL_EOF
@@ -185,10 +221,11 @@ done <<ITEMS_EOF
 $ITEMS
 ITEMS_EOF
 
-# awk helpers of gate 4. holds(s, p): s holds the path p as a whole, equal to it or below it (the character after p cannot
-# continue a file name). names(s, t): s holds the name t as a whole (neither neighbour can continue a name); an empty
-# name matches every row. The values reach awk through ENVIRON, not -v (awk reads backslash escapes in a -v value).
-HOLDS='function cont(c) { return c ~ /[A-Za-z0-9._@%+~-]/ }
+# awk helpers of gate 4. holds(s, p): s holds the text p anywhere, and the character after it cannot continue a file name
+# (so s may hold p inside a longer path or after a comma; that is more than "equal to p or below it"). names(s, t): s holds
+# the name t as a whole (neither neighbour can continue a name); an empty name matches every row. The values reach awk
+# through ENVIRON, not -v (awk reads backslash escapes in a -v value).
+HOLDS='function cont(c) { return c != "" && index("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._@%+~-", c) > 0 }
 function holds(s, p,   i) { while ((i = index(s, p)) > 0) { if (!cont(substr(s, i + length(p), 1))) return 1; s = substr(s, i + 1) } return 0 }
 function names(s, t,   i, o, b) { if (t == "") return 1; o = 0
   while ((i = index(substr(s, o + 1), t)) > 0) { i += o; b = (i == 1) ? "" : substr(s, i - 1, 1)
@@ -196,18 +233,38 @@ function names(s, t,   i, o, b) { if (t == "") return 1; o = 0
   return 0 }
 '
 proc_gate() {  # gate 4 for the worktree $P on the current reading of the process table and the open-file list; returns 0 if nothing uses it
-  SID=$(echo "$P" | awk -F/ '{print $6}')
+  IFS=/ read -r _ _ _ _ _ SID _ <<SID_EOF   # field 6 of the path split on `/` (the first field is empty); no process, no filter
+$P
+SID_EOF
   if [ -n "$PS_ERR$LS_ERR" ]; then GATE_WHY="${PS_ERR:+$PS_ERR }${LS_ERR}"; echo "   gate lsof/ps: cannot tell whether a process uses the worktree: $GATE_WHY"; return 1; fi
   # this script is not a user of the worktree: its own ps rows (pid $$, its subshells and children) and its own
   # open-file rows other than the working directory are left out; every other process still counts
-  LSM=$(TT_P="$P" awk -F'\t' -v me="$$" "$HOLDS"'($1!=me || $3=="cwd") && holds($0, ENVIRON["TT_P"])' "$LSF" | head -2)
-  PSM=$(TT_P="$P" TT_SID="$SID" awk -v me="$$" "$HOLDS"'$1!=me && $2!=me && (holds($0, ENVIRON["TT_P"]) || names($0, ENVIRON["TT_SID"]))' "$PSF" | grep -v -F "$PSF" | head -2)
+  # Each filter prints its first two rows itself (`exit` after the second) and its exit status is read: behind `| head -2`
+  # an awk that aborted would read as "no process". The character test of `cont` is a lookup in a fixed list, not a regex:
+  # the system awk aborts a regex match in a UTF-8 locale on a multibyte character that `substr` cut in two, and the rows
+  # after it were never read. The rows of the process table that name the temporary file PSF are the script's own readers
+  # and are left out.
+  LSM=$(TT_P="$P" awk -F'\t' -v me="$$" "$HOLDS"'($1!=me || $3=="cwd") && holds($0, ENVIRON["TT_P"]) { print; if (++n == 2) exit }' "$LSF") \
+    || { GATE_WHY="the lsof filter failed, so it cannot be told whether a process uses the worktree"; echo "   gate lsof/ps: $GATE_WHY"; return 1; }
+  PSM=$(TT_P="$P" TT_SID="$SID" TT_PSF="$PSF" awk -v me="$$" "$HOLDS"'$1!=me && $2!=me && index($0, ENVIRON["TT_PSF"]) == 0 && (holds($0, ENVIRON["TT_P"]) || names($0, ENVIRON["TT_SID"])) { print; if (++n == 2) exit }' "$PSF") \
+    || { GATE_WHY="the ps filter failed, so it cannot be told whether a process uses the worktree"; echo "   gate lsof/ps: $GATE_WHY"; return 1; }
   echo "   gate lsof: ${LSM:-none}   ps: ${PSM:-none}"; [ -z "$LSM$PSM" ] || return 1
 }
 
 gate() {  # $1 repo $2 path $3 tip $4 branch ; prints details; returns 0 if all gates pass
   R=$1; P=$2; TIP=$3; BR=$4; REPO="$M/$R"; G="git -C $REPO"; GATE_WHY=""
   [ -d "$P" ] || { echo "   gate: directory missing"; return 1; }
+  # one physical path: the process, scope and status checks use the registered spelling and the deletion follows the
+  # symlinks, so a symlink in the path (the worktree itself or any parent) would send them to different directories
+  PHYS=$(cd -P -- "$P" 2>/dev/null && pwd -P) || PHYS=""
+  if [ "$PHYS" != "$P" ]; then
+    GATE_WHY="the registered path is not its physical path (${PHYS:-unresolved}): a symlink in the path would send the checks and the deletion to different directories"
+    echo "   gate: $GATE_WHY"; return 1
+  fi
+  if [ -n "$(printf '%s' "$P" | LC_ALL=C tr -d ' -~')" ]; then
+    GATE_WHY="the path has a character that is not printable ASCII, and ps and lsof print such a character differently in each locale, so a process in it could be missed"
+    echo "   gate: $GATE_WHY"; return 1
+  fi
   if empty_dir "$P"; then
     GATE_WHY="the directory is empty, so there is no checkout to inspect (processes were not checked); Git still lists the worktree: run 'git -C $REPO worktree prune' (add -n to preview), this script does not prune"
     echo "   gate: $GATE_WHY"; return 1
@@ -216,9 +273,25 @@ gate() {  # $1 repo $2 path $3 tip $4 branch ; prints details; returns 0 if all 
   proc_gate || return 1
   H=$(git -C "$P" rev-parse HEAD); case "$H" in "$TIP"*) echo "   gate HEAD == $TIP: yes";; *) echo "   gate HEAD $H != $TIP"; return 1;; esac
   $G merge-base --is-ancestor "$H" origin/main && echo "   gate ancestor of origin/main: yes" || { echo "   gate ancestor of origin/main: NO"; return 1; }
-  OUT=$(git -C "$P" status --porcelain=v1 --ignored); BAD=0; N=0
+  # an index flag (assume-unchanged `h`, skip-worktree `S`) hides a changed tracked file from `git status`: every entry must be `H`
+  FL=$(git -C "$P" ls-files -v) || { echo "   gate index flags: git ls-files failed"; return 1; }
+  HID=$(printf '%s\n' "$FL" | grep -v -e '^H ' -e '^$'); [ $? -le 1 ] || { echo "   gate index flags: the list could not be read"; return 1; }
+  [ -z "$HID" ] || { echo "      index flag that hides changes from git status (assume-unchanged or skip-worktree): $(printf '%s\n' "$HID" | head -3 | tr '\n' ' ')"; return 1; }
+  # -u normal overrides status.showUntrackedFiles and --ignore-submodules=none overrides diff.ignoreSubmodules and
+  # submodule.NAME.ignore; an exit status that is not 0 must not read as an empty status
+  OUT=$(git -C "$P" status --porcelain=v1 --ignored --untracked-files=normal --ignore-submodules=none) || { echo "   gate status --ignored: git status failed"; return 1; }
+  BAD=0; N=0
   while IFS= read -r l; do [ -z "$l" ] && continue; N=$((N+1)); c=${l:0:2}; f=${l:3}
-    case "$c" in '!!') allow "$f" || { echo "      not allowlisted: $l"; BAD=1; };; *) echo "      blocking entry: $l"; BAD=1;; esac
+    case "$c" in
+      '!!') if ! allow "$f"; then echo "      not allowlisted: $l"; BAD=1
+            else   # an allowlisted ignored directory is deleted with its content: not when a repository or a worktree is inside it
+              case "$f" in */)   # a `.git` entry (repository, worktree, submodule) or an `objects` entry (a bare repository has no `.git`)
+                nest=$(find "$P/$f" \( -name .git -o -name objects \) -print -quit 2>&1); rc=$?
+                if [ $rc -ne 0 ]; then echo "      could not scan the allowlisted ignored directory $f for a nested repository (find exit $rc): $nest"; BAD=1
+                elif [ -n "$nest" ]; then echo "      nested git repository or worktree in an allowlisted ignored directory: $nest"; BAD=1; fi;; esac
+            fi;;
+      *) echo "      blocking entry: $l"; BAD=1;;
+    esac
   done <<EOF
 $OUT
 EOF
@@ -250,7 +323,7 @@ EOF
 
 echo; echo "### planned commands (for worktrees whose gates pass)"
 while IFS='|' read -r R P TIP BR; do [ -z "$R" ] && continue
-  echo "git -C $M/$R worktree remove $P"; echo "git -C $M/$R branch -d $BR   # after the remove, with tip re-check"
+  echo "git -C $M/$R worktree remove $P"; echo "git -C $M/$R update-ref -d refs/heads/$BR <the verified tip>   # after the remove, with tip re-check"
 done <<EOF
 $PASSED
 EOF
@@ -264,6 +337,7 @@ while IFS='|' read -r R P TIP BR; do
   gate "$R" "$P" "$TIP" "$BR" >/dev/null 2>&1 || { skip "[$R] $P: gate failed at apply time${GATE_WHY:+ ($GATE_WHY)}"; continue; }
   REPO="$M/$R"; G="git -C $REPO"
   cur=$($G rev-parse "refs/heads/$BR")
+  case "$cur" in "$TIP"*) ;; *) skip "[$R] $P: the branch tip is no longer the verified head $TIP (at apply time)"; continue;; esac
   # the reading that authorizes the removal: taken after the slow gates above, just before `git worktree remove`
   read_procs; echo "   process reading taken just before the removal:"
   proc_gate || { skip "[$R] $P: gate failed at apply time, in the process reading taken just before the removal${GATE_WHY:+ ($GATE_WHY)}"; continue; }
@@ -271,12 +345,21 @@ while IFS='|' read -r R P TIP BR; do
   OUT=$($G worktree remove "$P" 2>&1); rc=$?; echo "[exit $rc] $OUT"
   if [ $rc -ne 0 ]; then skip "[$R] $P: worktree remove refused (exit $rc): $OUT"; continue; fi
   [ ! -e "$P" ] || die "path still exists after remove"
-  cur2=$($G rev-parse -q --verify "refs/heads/$BR") || { skip "[$R] $BR: vanished"; continue; }
+  # `rev-parse -q --verify` exits 1 for a ref that does not exist; any other status is a check that did not run
+  cur2=$($G rev-parse -q --verify "refs/heads/$BR"); rc=$?
+  if [ $rc -ne 0 ]; then
+    [ $rc -eq 1 ] && skip "[$R] $BR: vanished" || skip "[$R] $BR: could not be re-checked after the removal (exit $rc)"; continue
+  fi
   [ "$cur2" = "$cur" ] || { skip "[$R] $BR: tip changed at re-check"; continue; }
-  $G worktree list --porcelain | grep -qx -- "branch refs/heads/$BR" && { skip "[$R] $BR: still checked out"; continue; }
-  echo "\$ git -C $REPO branch -d $BR"
-  OUT=$($G branch -d "$BR" 2>&1); rc=$?; echo "[exit $rc] $OUT"
-  [ $rc -eq 0 ] || skip "[$R] branch -d $BR refused (exit $rc): $OUT"
+  LST=$($G worktree list --porcelain) || { skip "[$R] $BR: the worktree list could not be read after the removal (exit $?)"; continue; }
+  printf '%s\n' "$LST" | grep -qx -- "branch refs/heads/$BR" && { skip "[$R] $BR: still checked out"; continue; }
+  # compare-and-delete: Git deletes the ref only if it still holds the verified tip. `update-ref` does not refuse a branch that
+  # another worktree has checked out; the check above does, and it fails closed. It also leaves the branch's configuration.
+  echo "\$ git -C $REPO update-ref -d refs/heads/$BR $cur"
+  OUT=$($G update-ref -d "refs/heads/$BR" "$cur" 2>&1); rc=$?; echo "[exit $rc] $OUT"
+  if [ $rc -ne 0 ]; then skip "[$R] $BR: the compare-and-delete at the verified tip ${cur:0:12} failed (exit $rc): $OUT"; continue; fi
+  OUT=$(LC_ALL=C $G config --remove-section "branch.$BR" 2>&1); rc=$?   # exit 128 with "no such section": the branch had none
+  case "$rc:$OUT" in 0:*|*"no such section"*) ;; *) echo "   LEFTOVER: the section [branch \"$BR\"] of the configuration of $REPO was not removed (exit $rc): $OUT";; esac
 done <<EOF
 $PASSED
 EOF

@@ -14,8 +14,18 @@ prunes it (and a directory that merely holds something else is not).
 
 The process gate is also pinned on the edge of a match (a process in `NAME2` or `radar-NAME` does not use `NAME`, a
 process inside it does, and the session directory name counts only as a whole name), on the reading that authorizes a
-removal (taken after the slow gates and just before it; a tool that fails then skips the item), on the worklist suffix,
-and on the partial outcome and the allowlist limit that the script header states.
+removal (taken after the last slow gate and just before the removal; a tool that fails then skips the item), on the
+worklist suffix, and on the partial outcome and the allowlist limit that the script header states.
+
+Each loss that an independent read of the script reproduced has a test that builds the state from native Git, ps and
+lsof and fails on the script as it was before the fix: a process filter that aborts on a multibyte character (a sibling
+with a Latin and one with a Cyrillic name, a live holder in each, a UTF-8 locale), a change that the index flags or the
+status configuration hide from `git status`, a worktree whose path or ancestor is a symlink, a nested repository or
+worktree inside an allowlisted ignored directory, a branch whose tip moved right before its deletion, and a `..` in
+the repository field. Two tables inject a fault into each stage that reads or filters the process data, and into each
+Git command of a check that the script could read as success; every case writes a marker when the fault fires, so a
+selector that matches no call fails. A case that can delete its worktree has a worktree of its own: a deletion in one
+case cannot starve the next.
 """
 import os
 import shutil
@@ -95,7 +105,7 @@ class CleanupScriptTests(unittest.TestCase):
         os.makedirs(os.path.join(self.bk, "r1"), exist_ok=True)
         git(self.repo, "bundle", "create", os.path.join(self.bk, "r1", "backup-branches.bundle"), "--all")
 
-    NEEDED = ("git", "grep", "cut", "awk", "sort", "date", "mktemp", "shasum", "wc", "tr", "head", "rm", "ps", "lsof")
+    NEEDED = ("git", "grep", "cut", "awk", "sort", "date", "mktemp", "shasum", "wc", "tr", "head", "rm", "ps", "lsof", "find")
 
     def stub_bin(self, name, body=None):
         """A bin directory that holds every tool the script needs; `name` is replaced by a stub that runs `body`
@@ -146,7 +156,8 @@ class CleanupScriptTests(unittest.TestCase):
         for k in [k for k, v in env.items() if v is None]:
             del env[k]
         args = ["/bin/bash", str(script or SCRIPT), mode] + ([worklist or self.work] if worklist != "" else [])
-        proc = subprocess.run(args, capture_output=True, text=True, env=env, timeout=170)
+        # errors="replace": a tool that fails on a multibyte character prints a truncated one, and the test must report that, not crash
+        proc = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace", env=env, timeout=170)
         return proc.returncode, proc.stdout + proc.stderr
 
     def test_the_script_is_valid_bash_3_2_and_uses_no_force_option_or_associative_array(self):
@@ -177,12 +188,17 @@ class CleanupScriptTests(unittest.TestCase):
         self.assertTrue(os.path.isdir(self.wt))
         self.assertIn("feat/x", git(self.repo, "branch", "--list", "feat/x"))
 
-    def test_apply_removes_a_clean_integrated_worktree_and_its_branch(self):
+    def test_apply_removes_a_clean_integrated_worktree_its_branch_and_the_configuration_section_of_the_branch(self):
         self.bundle()
+        git(self.repo, "config", "branch.feat/x.remote", "origin")  # `git branch -d` removed this section, `update-ref -d` does not
+        git(self.repo, "config", "branch.feat/x.merge", "refs/heads/feat/x")
+        self.assertIn("branch.feat/x.remote=origin", git(self.repo, "config", "--list"))  # the precondition: the section exists
         rc, out = self.run_script("apply")
         self.assertEqual(rc, 0, out)
         self.assertFalse(os.path.exists(self.wt))
         self.assertEqual(git(self.repo, "branch", "--list", "feat/x"), "")
+        self.assertNotIn("branch.feat/x", git(self.repo, "config", "--list"))
+        self.assertNotIn("LEFTOVER", out)
         self.assertIn("=== skipped: none", out)
 
     def test_uncommitted_changes_unintegrated_work_a_missing_backup_and_a_used_worktree_are_all_skipped(self):
@@ -629,8 +645,8 @@ class CleanupScriptTests(unittest.TestCase):
         self.assertNotIn("all gates pass", out)
         self.assertRegex(out, r"ps: +PID +PPID +COMMAND")  # the empty name matches every row, the header row first, as before
 
-    def test_a_process_that_starts_during_the_gates_is_seen_by_the_reading_taken_just_before_removal(self):
-        marker, pid_file = os.path.join(self.t, "holder.started"), os.path.join(self.t, "holder.pid")
+    def test_a_process_that_starts_during_the_last_gate_of_the_apply_run_is_seen_by_the_reading_taken_after_it(self):
+        marker, pid_file = os.path.join(self.t, "holder.calls"), os.path.join(self.t, "holder.pid")
 
         def kill_holder():  # the process was started by the stub, so the test does not own a Popen object for it
             try:
@@ -648,14 +664,16 @@ class CleanupScriptTests(unittest.TestCase):
                 time.sleep(0.05)
             self.fail("helper process %d is still running 10 seconds after SIGKILL" % pid)
         self.addCleanup(kill_holder)
-        # `git status --ignored` is the slow gate of an item. The stub starts a process with its working directory in
-        # the worktree the first time that gate runs, which is after the process table was first read, and returns
-        # only once `lsof` shows the process there.
+        # `git rev-list --count` is the last git call of a gate. The first call is in the gates loop; the second one is
+        # in the apply run, which repeats every gate. The stub starts a process with its working directory in the
+        # worktree at that second call, so after the gates of the apply run and before the removal, and returns only
+        # once `lsof` shows the process there. A reading of the process table taken before the gates of the apply run
+        # cannot show it.
         bindir = self.stub_bin("git", (
             'case "$*" in\n'
-            ' *"status --porcelain=v1 --ignored"*)\n'
-            '  if [ ! -e "$TT_MARK" ]; then\n'
-            '   : > "$TT_MARK"\n'
+            ' *"rev-list --count"*)\n'
+            '  n=0; [ -e "$TT_MARK" ] && read -r n < "$TT_MARK"; n=$((n+1)); echo "$n" > "$TT_MARK"\n'
+            '  if [ "$n" -eq 2 ]; then\n'
             '   ( cd "$TT_WT" && exec /bin/sleep 60 ) >/dev/null 2>&1 </dev/null &\n'
             '   pid=$!; echo "$pid" > "$TT_PID"; i=0\n'
             '   while [ $i -lt 100 ]; do lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | grep -qx "n$TT_WT" && break; /bin/sleep 0.1; i=$((i+1)); done\n'
@@ -663,38 +681,46 @@ class CleanupScriptTests(unittest.TestCase):
             'esac\n'
             'exec %s "$@"' % shutil.which("git")))
         rc, out = self.run_script("apply", {"PATH": bindir, "TT_MARK": marker, "TT_PID": pid_file, "TT_WT": self.wt})
-        self.assertTrue(os.path.exists(marker), "the stub did not start the process: " + out)
+        with open(marker) as fh:
+            self.assertEqual(fh.read().strip(), "2", "the apply run did not reach the second gate, so the stub never started the process: " + out)
         self.assertEqual(rc, 0, out)
         self.assertTrue(os.path.isdir(self.wt), out)  # a process works in it: it must not be removed
         self.assertEqual(git(self.repo, "branch", "--list", "feat/x").strip().lstrip("+ "), "feat/x")
-        self.assertIn("SKIP: [r1] %s: gate failed at apply time" % self.wt, out)
+        self.assertIn("SKIP: [r1] %s: gate failed at apply time, in the process reading taken just before the removal" % self.wt, out)
         self.assertNotIn("worktree remove %s\n[exit" % self.wt, out)
 
-    def test_ps_or_lsof_that_fails_or_prints_nothing_at_apply_time_skips_the_item(self):
+    def assert_the_reading_before_removal_fails_closed(self, tool, only_when, failure, reason):
         # The first reading of the run works (the stub is the real tool), so the item passes every gate on it. The reading
         # that authorizes the removal is the second one: the stub then fails, or prints nothing, and the item is skipped.
-        for tool, only_when, failure, reason in (
-                ("ps", "*pid,ppid,command*", 'echo "ps: boom" >&2; exit 1', "ps unusable: exit 1"),
-                ("ps", "*pid,ppid,command*", "exit 0", "ps unusable: no output"),
-                ("lsof", "*", 'echo "lsof: boom" >&2; exit 1', "lsof unusable: exit 1"),
-                ("lsof", "*", "exit 0", "lsof unusable: no output")):
-            with self.subTest(tool=tool, failure=failure):
-                counter = os.path.join(self.t, "count-" + uuid.uuid4().hex)  # counts the readings of the process table or the open-file list
-                bindir = self.stub_bin(tool, (
-                    'case "$*" in\n'
-                    ' %s) n=0; [ -e "$TT_COUNT" ] && read -r n < "$TT_COUNT"; n=$((n+1)); echo "$n" > "$TT_COUNT"\n'
-                    '  [ "$n" -lt 2 ] || { %s; };;\n'
-                    'esac\n'
-                    'exec %s "$@"' % (only_when, failure, shutil.which(tool))))
-                rc, out = self.run_script("apply", {"PATH": bindir, "TT_COUNT": counter})
-                self.assertEqual(rc, 0, out)
-                self.assertNotIn("WARNING", out)  # the first reading was usable
-                self.assertIn("all gates pass", out)
-                self.assertIn(reason, out)
-                self.assertIn("SKIP: [r1] %s: gate failed at apply time" % self.wt, out)
-                self.assertTrue(os.path.isdir(self.wt), out)
-                self.assertEqual(git(self.repo, "branch", "--list", "feat/x").strip().lstrip("+ "), "feat/x")
-                self.assertNotIn("worktree remove %s\n[exit" % self.wt, out)
+        # One case per test: an item that the script removes would take the fixture of the next case with it.
+        counter = os.path.join(self.t, "count-" + uuid.uuid4().hex)  # counts the readings of the process table or the open-file list
+        bindir = self.stub_bin(tool, (
+            'case "$*" in\n'
+            ' %s) n=0; [ -e "$TT_COUNT" ] && read -r n < "$TT_COUNT"; n=$((n+1)); echo "$n" > "$TT_COUNT"\n'
+            '  [ "$n" -lt 2 ] || { %s; };;\n'
+            'esac\n'
+            'exec %s "$@"' % (only_when, failure, shutil.which(tool))))
+        rc, out = self.run_script("apply", {"PATH": bindir, "TT_COUNT": counter})
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("WARNING", out)  # the first reading was usable
+        self.assertIn("all gates pass", out)
+        self.assertIn(reason, out)
+        self.assertIn("SKIP: [r1] %s: gate failed at apply time" % self.wt, out)
+        self.assertTrue(os.path.isdir(self.wt), out)
+        self.assertEqual(git(self.repo, "branch", "--list", "feat/x").strip().lstrip("+ "), "feat/x")
+        self.assertNotIn("worktree remove %s\n[exit" % self.wt, out)
+
+    def test_a_ps_that_exits_non_zero_in_the_reading_before_removal_skips_the_item(self):
+        self.assert_the_reading_before_removal_fails_closed("ps", "*pid,ppid,command*", 'echo "ps: boom" >&2; exit 1', "ps unusable: exit 1")
+
+    def test_a_ps_that_prints_nothing_in_the_reading_before_removal_skips_the_item(self):
+        self.assert_the_reading_before_removal_fails_closed("ps", "*pid,ppid,command*", "exit 0", "ps unusable: no output")
+
+    def test_an_lsof_that_exits_non_zero_in_the_reading_before_removal_skips_the_item(self):
+        self.assert_the_reading_before_removal_fails_closed("lsof", "*", 'echo "lsof: boom" >&2; exit 1', "lsof unusable: exit 1")
+
+    def test_an_lsof_that_prints_nothing_in_the_reading_before_removal_skips_the_item(self):
+        self.assert_the_reading_before_removal_fails_closed("lsof", "*", "exit 0", "lsof unusable: no output")
 
     # --- the worklist suffix ---
 
@@ -733,22 +759,22 @@ class CleanupScriptTests(unittest.TestCase):
 
     # --- what a description of the script must say (header and universal rules) ---
 
-    def test_a_refused_branch_delete_leaves_the_branch_after_the_worktree_is_removed(self):
+    def test_a_branch_whose_tip_is_in_origin_main_is_deleted_although_the_repositorys_own_main_is_behind_it(self):
+        # the only criterion for the branch is its ancestry in origin/main; the merged check of `git branch -d`, which refused
+        # this case, is not repeated
         with open(os.path.join(self.wt, "b.txt"), "w") as fh:
             fh.write("more\n")
         git(self.wt, "add", "-A")
         git(self.wt, "commit", "-q", "-m", "integrated elsewhere")
         git(self.repo, "push", "-q", "origin", "feat/x:main")  # origin/main holds the tip; the local main does not
         git(self.repo, "fetch", "-q", "origin")
+        self.assertEqual(git(self.repo, "rev-list", "--count", "main..origin/main"), "1")  # the precondition: the local main is behind
         self.write_worklist()
         rc, out = self.run_script("apply")
-        self.assertEqual(rc, 0, out)  # a partial outcome is a skip, not a run stop
-        self.assertIn("all gates pass", out)
+        self.assertEqual(rc, 0, out)
         self.assertFalse(os.path.exists(self.wt))
-        self.assertNotIn(self.wt, git(self.repo, "worktree", "list"))
-        self.assertIn("feat/x", git(self.repo, "branch", "--list", "feat/x"))
-        self.assertIn("SKIP: [r1] branch -d feat/x refused (exit 1)", out)
-        self.assertIn("=== skipped:\n - [r1] branch -d feat/x refused", out)
+        self.assertEqual(git(self.repo, "branch", "--list", "feat/x"), "")
+        self.assertIn("=== skipped: none", out)
 
     def test_an_ignored_file_inside_an_allowlisted_path_is_not_examined_and_is_removed_with_the_worktree(self):
         os.makedirs(os.path.join(self.wt, "__pycache__"))
@@ -760,6 +786,325 @@ class CleanupScriptTests(unittest.TestCase):
         self.assertIn("1 entries, all '!!' allowlisted: yes", out)  # the directory is one entry; its content is not read
         self.assertFalse(os.path.exists(only_copy))
         self.assertFalse(os.path.exists(self.wt))
+
+    # --- losses that an independent read of the script reproduced; each test fails on the script before the fix ---
+
+    def assert_the_item_is_kept(self, out, why):
+        """The worktree directory and the branch are still there, the item is reported as skipped, and `why` is in the output."""
+        self.assertTrue(os.path.isdir(self.wt), out)
+        self.assertEqual(git(self.repo, "branch", "--list", "feat/x").strip().lstrip("+ "), "feat/x", out)
+        self.assertNotIn("all gates pass", out)
+        self.assertIn("SKIP: [r1] %s" % self.wt, out)
+        self.assertIn(why, out)
+
+    # a process filter that aborts or fails must never read as "no process"
+
+    def skip_unless_awk_aborts_on_a_truncated_multibyte_character(self):
+        probe = subprocess.run(["/usr/bin/awk", 'BEGIN { s = "\u00e9"; x = (substr(s, 1, 1) ~ /[A-Za-z0-9._@%+~-]/) }'],
+                               capture_output=True, env=clean_env({"LC_ALL": "en_US.UTF-8"}))
+        if probe.returncode == 0:
+            self.skipTest("this awk does not abort on a truncated multibyte character, so the failure cannot be built here")
+        self.assertIn(b"multibyte", probe.stderr)
+
+    def assert_siblings_with_non_ascii_names_and_live_holders_cannot_hide_a_process_in_the_worktree(self, locale):
+        # the native scenario: real ps, lsof and awk, a live process in each sibling and in the worktree
+        latin = self.add_worktree(self.wt + "\u00e9", "feat/latin")  # W's path plus a Latin letter with a diacritic
+        cyrillic = self.add_worktree(self.wt + "\u0435", "feat/cyrillic")  # W's path plus the Cyrillic letter that looks like `e`
+        holders = [self.hold_cwd(latin), self.hold_cwd(cyrillic), self.hold_cwd(self.wt)]  # the worktree's process comes last
+        self.assertEqual([h.poll() for h in holders], [None, None, None], "a helper process exited before the run")
+        rc, out = self.run_script("apply", {"LC_ALL": locale})
+        self.assertEqual(rc, 0, out)
+        self.assert_the_item_is_kept(out, "gate lsof: ")
+        self.assertNotIn("gate lsof: none", out)
+        self.assertNotIn("towc", out)  # no awk diagnostic: the filter did not abort
+        self.assertNotIn("multibyte", out)
+        self.assertEqual([h.poll() for h in holders], [None, None, None], "a holder died during the run")
+
+    def test_siblings_with_a_latin_and_a_cyrillic_name_and_live_holders_cannot_hide_a_process_in_the_worktree_under_a_utf8_locale(self):
+        self.skip_unless_awk_aborts_on_a_truncated_multibyte_character()  # a skip means that this awk cannot fail here: NOT VERIFIED
+        self.assert_siblings_with_non_ascii_names_and_live_holders_cannot_hide_a_process_in_the_worktree("en_US.UTF-8")
+
+    def test_siblings_with_a_latin_and_a_cyrillic_name_and_live_holders_cannot_hide_a_process_in_the_worktree_under_the_c_locale(self):
+        self.assert_siblings_with_non_ascii_names_and_live_holders_cannot_hide_a_process_in_the_worktree("C")
+
+    # one table over the stages that read or filter the process data: a stage that fails, or prints nothing, never reads as
+    # "no process". Each case has its own worktree (a removal in one case must not take the fixture of the next), its own
+    # holder, and a marker that the stub writes when the fault fires: a selector that matches no call proves nothing.
+    PROCESS_DATA_FAULTS = (
+        # label, tool, a text of its arguments that only this stage has, the fault, the reason that the SKIP gives, the holder
+        ("ps read exits non-zero", "ps", "pid,ppid,command", 'echo "ps: boom" >&2; exit 1', "ps unusable: exit 1", "naming"),
+        ("ps read prints nothing", "ps", "pid,ppid,command", "exit 0", "ps unusable: no output", "naming"),
+        ("lsof read exits non-zero", "lsof", "-Fpcfn", 'echo "lsof: boom" >&2; exit 1', "lsof unusable: exit 1", "cwd"),
+        ("lsof read prints nothing", "lsof", "-Fpcfn", "exit 0", "lsof unusable: no output", "cwd"),
+        ("lsof parser exits non-zero", "awk", "/^c/{c=substr", 'echo "awk: boom" >&2; exit 42', "its output could not be parsed", "cwd"),
+        ("lsof filter exits non-zero", "awk", '$3=="cwd"', 'echo "awk: boom" >&2; exit 42', "the lsof filter failed", "cwd"),
+        ("ps filter exits non-zero", "awk", 'ENVIRON["TT_SID"]', 'echo "awk: boom" >&2; exit 42', "the ps filter failed", "naming"),
+    )
+
+    def test_a_process_data_stage_that_fails_or_prints_nothing_skips_the_item_while_a_holder_lives(self):
+        for number, (label, tool, selector, fault, reason, holder_kind) in enumerate(self.PROCESS_DATA_FAULTS):
+            with self.subTest(label):
+                name = "f%d%s" % (number, uuid.uuid4().hex[:6])
+                w, branch = self.add_worktree(os.path.join(self.scratch, name), "feat/" + name), "feat/" + name
+                self.write_worklist_for(name, w, branch)
+                holder = self.hold_cwd(w) if holder_kind == "cwd" else self.hold_naming(w)  # `naming`: only `ps` sees it
+                self.assertIsNone(holder.poll(), "the helper process exited before the run")
+                marker = os.path.join(self.t, "fired-" + name)
+                bindir = self.stub_bin(tool, 'if printf "%%s" "$*" | grep -q -F -e "$TT_SELECT"; then : > "$TT_MARK"; %s; fi\nexec %s "$@"'
+                                       % (fault, shutil.which(tool)))
+                rc, out = self.run_script("apply", {"PATH": bindir, "TT_SELECT": selector, "TT_MARK": marker})
+                self.assertTrue(os.path.exists(marker), "the fault never fired, so nothing was proved: " + out)
+                self.assertEqual(rc, 0, out)
+                self.assertTrue(os.path.isdir(w), out)
+                self.assertIn(branch, git(self.repo, "branch", "--list", branch), out)
+                self.assertNotIn("all gates pass", out)
+                self.assertIn("SKIP: [r1] %s" % w, out)
+                self.assertIn(reason, out)
+                self.assertIsNone(holder.poll(), "the holder died during the run")
+                self.release(holder)
+
+    # a Git command that exits non-zero is never read as success: no change in the worktree, no other worktree on the
+    # branch, and a branch that "vanished" are each a statement that the command must be able to make
+    GIT_STAGE_FAULTS = (
+        # label, a text of the arguments that only this call has, whether the call counts only after the removal, the fault,
+        # the reason that the SKIP gives, whether the worktree is still there afterwards
+        ("git status exits non-zero with no output", "status --porcelain=v1", False, "exit 42", "git status failed", True),
+        ("the listing of worktrees after the removal exits non-zero", "worktree list --porcelain", True, "exit 42",
+         "the worktree list could not be read after the removal", False),
+        ("the check of the branch after the removal exits non-zero", "rev-parse -q --verify refs/heads/", True,
+         'echo "fatal: boom" >&2; exit 128', "could not be re-checked after the removal (exit 128)", False),
+    )
+
+    def test_a_git_command_of_a_check_that_exits_non_zero_is_never_read_as_success(self):
+        for number, (label, selector, after_removal, fault, reason, worktree_stays) in enumerate(self.GIT_STAGE_FAULTS):
+            with self.subTest(label):
+                name = "g%d%s" % (number, uuid.uuid4().hex[:6])
+                w, branch = self.add_worktree(os.path.join(self.scratch, name), "feat/" + name), "feat/" + name
+                self.write_worklist_for(name, w, branch)
+                marker = os.path.join(self.t, "fired-" + name)
+                when = ' && [ ! -e "$TT_WT" ]' if after_removal else ""
+                bindir = self.stub_bin("git", 'if printf "%%s" "$*" | grep -q -F -e "$TT_SELECT"%s; then : > "$TT_MARK"; %s; fi\nexec %s "$@"'
+                                       % (when, fault, shutil.which("git")))
+                rc, out = self.run_script("apply", {"PATH": bindir, "TT_SELECT": selector, "TT_MARK": marker, "TT_WT": w})
+                self.assertTrue(os.path.exists(marker), "the fault never fired, so nothing was proved: " + out)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(os.path.isdir(w), worktree_stays, out)
+                self.assertIn(branch, git(self.repo, "branch", "--list", branch), out)  # the branch is retained in every case
+                self.assertIn(reason, out)
+                self.assertNotIn("vanished", out)
+                self.assertNotIn("Deleted branch", out)
+
+    def test_a_worktree_path_with_a_non_ascii_character_is_skipped_under_every_locale(self):
+        name = "w%sé" % uuid.uuid4().hex[:8]  # lsof prints such a character as raw bytes in a UTF-8 locale and as escapes in the C locale
+        w = self.add_worktree(os.path.join(self.scratch, name), "feat/" + name)
+        self.write_worklist_for(name, w, "feat/" + name)
+        holder = self.hold_cwd(w)
+        self.assertIsNone(holder.poll(), "the helper process exited before the run")
+        for locale in ("C", "en_US.UTF-8"):
+            with self.subTest(locale=locale):
+                rc, out = self.run_script("dry", {"LC_ALL": locale})
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("all gates pass", out)
+                self.assertIn("SKIP: [r1] %s" % w, out)
+                self.assertIn("not printable ASCII", out)
+
+    # a change that `git status` cannot show
+
+    def test_a_tracked_change_hidden_by_assume_unchanged_is_refused(self):
+        git(self.wt, "update-index", "--assume-unchanged", "a.txt")
+        with open(os.path.join(self.wt, "a.txt"), "w") as fh:
+            fh.write("ONLY COPY\n")
+        self.assertEqual(git(self.wt, "status", "--porcelain=v1"), "")  # the precondition: Git shows no change
+        rc, out = self.run_script("apply")
+        self.assertEqual(rc, 0, out)
+        self.assert_the_item_is_kept(out, "index flag")
+        with open(os.path.join(self.wt, "a.txt")) as fh:
+            self.assertEqual(fh.read(), "ONLY COPY\n")
+
+    def test_a_tracked_change_hidden_by_skip_worktree_is_refused(self):
+        git(self.wt, "update-index", "--skip-worktree", "a.txt")
+        with open(os.path.join(self.wt, "a.txt"), "w") as fh:
+            fh.write("ONLY COPY\n")
+        self.assertEqual(git(self.wt, "status", "--porcelain=v1"), "")  # the precondition: Git shows no change
+        rc, out = self.run_script("apply")
+        self.assertEqual(rc, 0, out)
+        self.assert_the_item_is_kept(out, "index flag")
+        with open(os.path.join(self.wt, "a.txt")) as fh:
+            self.assertEqual(fh.read(), "ONLY COPY\n")
+
+    def test_an_untracked_file_hidden_by_the_status_configuration_is_refused(self):
+        git(self.wt, "config", "status.showUntrackedFiles", "no")
+        only_copy = os.path.join(self.wt, "only-copy.txt")
+        with open(only_copy, "w") as fh:
+            fh.write("ONLY COPY\n")
+        self.assertEqual(git(self.wt, "status", "--porcelain=v1"), "")  # the precondition: Git shows no change
+        rc, out = self.run_script("apply")
+        self.assertEqual(rc, 0, out)
+        self.assert_the_item_is_kept(out, "blocking entry: ?? only-copy.txt")
+        self.assertTrue(os.path.isfile(only_copy))
+
+    def test_a_dirty_submodule_hidden_by_the_status_configuration_blocks_the_item(self):
+        # Git's own `worktree remove` refuses a worktree with a submodule, so this loses nothing on the script before the fix;
+        # the test pins that the gate itself sees the change (the script must not rely on that refusal)
+        source = os.path.join(self.t, "sub-source")
+        git(self.t, "init", "-q", source)
+        with open(os.path.join(source, "s.txt"), "w") as fh:
+            fh.write("s\n")
+        git(source, "add", "-A")
+        git(source, "commit", "-q", "-m", "s")
+        git(self.wt, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "sub")
+        git(self.wt, "commit", "-q", "-m", "add a submodule")
+        git(self.wt, "push", "-q", "origin", "HEAD:main")  # integrated: only the dirty submodule can block
+        git(self.repo, "fetch", "-q", "origin")
+        self.write_worklist()
+        git(self.wt, "config", "diff.ignoreSubmodules", "all")
+        with open(os.path.join(self.wt, "sub", "s.txt"), "a") as fh:
+            fh.write("ONLY COPY\n")
+        self.assertEqual(git(self.wt, "status", "--porcelain=v1"), "")  # the precondition: Git shows no change
+        rc, out = self.run_script("apply")
+        self.assertEqual(rc, 0, out)
+        self.assert_the_item_is_kept(out, "blocking entry:  M sub")
+
+    # the checks and the deletion must work on one physical path
+
+    def move_behind_a_symlink(self, path):
+        """Move the directory `path` to a place outside the scratch prefix and leave a symlink at its old place."""
+        outside = os.path.join(self.t, "outside", uuid.uuid4().hex)
+        os.makedirs(os.path.dirname(outside))
+        shutil.move(path, outside)
+        os.symlink(outside, path)
+        return outside
+
+    def test_a_worktree_below_a_symlinked_directory_is_skipped_while_a_process_works_in_its_physical_path(self):
+        physical = os.path.join(self.move_behind_a_symlink(os.path.join(self.scratch, self.suffix.split("/")[0])), "s2", "scratchpad", "wt")
+        self.assertIn(self.wt, git(self.repo, "worktree", "list"))  # the precondition: Git lists the registered path, not the physical one
+        self.assertNotEqual(os.path.realpath(self.wt), self.wt)
+        holder = self.hold_cwd(physical)
+        self.assertIsNone(holder.poll(), "the helper process exited before the run")
+        rc, out = self.run_script("apply")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(os.path.isfile(os.path.join(physical, "a.txt")), out)  # the tracked file is still there
+        self.assert_the_item_is_kept(out, "symlink")
+
+    def test_a_worktree_that_is_a_symlink_is_skipped_before_anything_in_it_is_deleted(self):
+        physical = self.move_behind_a_symlink(self.wt)
+        self.assertIn(self.wt, git(self.repo, "worktree", "list"))
+        holder = self.hold_cwd(physical)
+        self.assertIsNone(holder.poll(), "the helper process exited before the run")
+        rc, out = self.run_script("apply")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(os.path.isfile(os.path.join(physical, "a.txt")), out)  # the tracked file is still there
+        self.assert_the_item_is_kept(out, "symlink")
+
+    # an allowlisted ignored directory is not deleted with a repository or a worktree inside it
+
+    def test_an_allowlisted_ignored_directory_that_holds_a_nested_repository_is_refused(self):
+        nested = os.path.join(self.wt, "__pycache__", "valuable")
+        os.makedirs(nested)
+        git(nested, "init", "-q")
+        with open(os.path.join(nested, "only-copy.txt"), "w") as fh:
+            fh.write("ONLY COPY\n")
+        git(nested, "add", "-A")
+        git(nested, "commit", "-q", "-m", "history that exists nowhere else")
+        self.assertEqual(git(self.wt, "status", "--porcelain=v1", "--ignored"), "!! __pycache__/")  # the precondition: one allowlisted entry
+        rc, out = self.run_script("apply")
+        self.assertEqual(rc, 0, out)
+        self.assert_the_item_is_kept(out, "nested git repository or worktree")
+        self.assertTrue(os.path.isdir(os.path.join(nested, ".git")), out)
+
+    def test_an_allowlisted_ignored_directory_that_holds_a_bare_repository_is_refused(self):
+        bare = os.path.join(self.wt, "__pycache__", "valuable.git")
+        git(self.t, "init", "-q", "--bare", bare)  # no `.git` entry: the history is in `objects` and `refs`
+        self.assertFalse(os.path.exists(os.path.join(bare, ".git")))
+        self.assertEqual(git(self.wt, "status", "--porcelain=v1", "--ignored"), "!! __pycache__/")  # the precondition: one allowlisted entry
+        rc, out = self.run_script("apply")
+        self.assertEqual(rc, 0, out)
+        self.assert_the_item_is_kept(out, "nested git repository or worktree")
+        self.assertTrue(os.path.isdir(os.path.join(bare, "objects")), out)
+
+    def test_an_allowlisted_ignored_directory_that_holds_another_worktree_is_refused(self):
+        child = os.path.join(self.wt, "__pycache__", "child")
+        git(self.repo, "worktree", "add", "-q", "-b", "feat/child", child)
+        only_copy = os.path.join(child, "only-copy.txt")
+        with open(only_copy, "w") as fh:
+            fh.write("ONLY COPY\n")
+        self.assertEqual(git(self.wt, "status", "--porcelain=v1", "--ignored"), "!! __pycache__/")  # the precondition: one allowlisted entry
+        rc, out = self.run_script("apply")
+        self.assertEqual(rc, 0, out)
+        self.assert_the_item_is_kept(out, "nested git repository or worktree")
+        self.assertTrue(os.path.isfile(only_copy), out)
+        self.assertIn(child, git(self.repo, "worktree", "list"))
+
+    # a branch whose tip moved after the checks is not left deleted
+
+    def test_a_branch_whose_tip_moves_right_before_its_deletion_is_retained_at_the_tip_that_moved(self):
+        moved = os.path.join(self.t, "moved.sha")
+        # the stub acts on the call that deletes the branch (`branch -d` in the script before the fix, `update-ref -d` after it):
+        # it moves the branch and the repository's own main to a new commit first, so that even `git branch -d` accepts it
+        bindir = self.stub_bin("git", (
+            'case "$*" in\n'
+            ' *" branch -d "*|*" update-ref -d "*)\n'
+            '  new=$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid '
+            '%(git)s -C "$TT_REPO" commit-tree -p refs/heads/feat/x -m moved "refs/heads/feat/x^{tree}") || exit 99\n'
+            '  %(git)s -C "$TT_REPO" update-ref refs/heads/feat/x "$new" || exit 99\n'
+            '  %(git)s -C "$TT_REPO" update-ref refs/heads/main "$new" || exit 99\n'
+            '  echo "$new" > "$TT_MOVED";;\n'
+            'esac\n'
+            'exec %(git)s "$@"' % {"git": shutil.which("git")}))
+        rc, out = self.run_script("apply", {"PATH": bindir, "TT_REPO": self.repo, "TT_MOVED": moved})
+        self.assertEqual(rc, 0, out)  # a partial outcome is a skip, not a run stop
+        with open(moved) as fh:
+            new = fh.read().strip()
+        self.assertEqual(git(self.repo, "rev-list", "--count", "origin/main..%s" % new), "1")  # the precondition: the tip that moved is outside origin/main
+        self.assertEqual(git(self.repo, "branch", "--list", "feat/x").strip().lstrip("+ "), "feat/x", out)
+        self.assertEqual(git(self.repo, "rev-parse", "refs/heads/feat/x"), new, out)  # never deleted: it stays at the tip that moved
+        self.assertFalse(os.path.exists(self.wt))  # the documented partial outcome: the worktree is gone
+        self.assertIn("SKIP: [r1] feat/x: the compare-and-delete at the verified tip", out)
+        self.assertNotIn("Deleted branch", out)
+
+    def test_a_branch_that_another_worktree_has_checked_out_after_the_removal_is_never_deleted(self):
+        # `update-ref -d` does not refuse such a branch: the script's own check after the removal must
+        other = os.path.join(self.scratch, "other-" + uuid.uuid4().hex[:8])
+        bindir = self.stub_bin("git", (
+            'case "$*" in\n'
+            ' *" worktree remove "*)\n'  # remove for real, then put a new worktree on the branch
+            '  %(git)s "$@"; rc=$?\n'
+            '  [ $rc -eq 0 ] && %(git)s -C "$TT_REPO" worktree add -q "$TT_OTHER" feat/x\n'
+            '  exit $rc;;\n'
+            'esac\n'
+            'exec %(git)s "$@"' % {"git": shutil.which("git")}))
+        rc, out = self.run_script("apply", {"PATH": bindir, "TT_REPO": self.repo, "TT_OTHER": other})
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(os.path.isdir(other), "the stub did not add the worktree: " + out)  # the precondition
+        self.assertFalse(os.path.exists(self.wt))
+        self.assertEqual(git(self.repo, "branch", "--list", "feat/x").strip().lstrip("+ "), "feat/x", out)
+        self.assertIn("SKIP: [r1] feat/x: still checked out", out)
+        self.assertNotIn("$ git -C %s update-ref -d" % self.repo, out)  # the deletion was never attempted
+
+    def test_a_configuration_section_that_cannot_be_removed_is_reported_as_a_leftover_and_changes_no_exit_code(self):
+        git(self.repo, "config", "branch.feat/x.remote", "origin")
+        marker = os.path.join(self.t, "fired-config")
+        bindir = self.stub_bin("git", 'if printf "%%s" "$*" | grep -q -F -e "config --remove-section"; then : > "$TT_MARK"; echo "error: boom" >&2; exit 255; fi\nexec %s "$@"'
+                               % shutil.which("git"))
+        rc, out = self.run_script("apply", {"PATH": bindir, "TT_MARK": marker})
+        self.assertTrue(os.path.exists(marker), "the fault never fired: " + out)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(git(self.repo, "branch", "--list", "feat/x"), "")  # the branch itself is deleted
+        self.assertIn("LEFTOVER: the section [branch \"feat/x\"]", out)
+        self.assertIn("=== skipped: none", out)  # no new outcome
+
+    # the repository field stays inside TT_WORKSPACE
+
+    def test_a_dotdot_component_in_the_repository_field_stops_the_run_before_any_gate(self):
+        inner = os.path.join(self.ws, "inner")  # the workspace is a subdirectory; `../r1` leaves it for the real repository
+        os.makedirs(inner)
+        with open(self.work, "w") as fh:
+            fh.write("../r1|%s|%s|feat/x\n" % (self.suffix, git(self.wt, "rev-parse", "--short", "HEAD")))
+        rc, out = self.run_script("apply", {"TT_WORKSPACE": inner})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("leaves TT_WORKSPACE", out)
+        self.assertTrue(os.path.isdir(self.wt), out)
+        self.assertEqual(git(self.repo, "branch", "--list", "feat/x").strip().lstrip("+ "), "feat/x", out)
 
 
 if __name__ == "__main__":
