@@ -21,11 +21,14 @@ Each loss that an independent read of the script reproduced has a test that buil
 lsof and fails on the script as it was before the fix: a process filter that aborts on a multibyte character (a sibling
 with a Latin and one with a Cyrillic name, a live holder in each, a UTF-8 locale), a change that the index flags or the
 status configuration hide from `git status`, a worktree whose path or ancestor is a symlink, a nested repository or
-worktree inside an allowlisted ignored directory, a branch whose tip moved right before its deletion, and a `..` in
-the repository field. Two tables inject a fault into each stage that reads or filters the process data, and into each
-Git command of a check that the script could read as success; every case writes a marker when the fault fires, so a
-selector that matches no call fails. A case that can delete its worktree has a worktree of its own: a deletion in one
-case cannot starve the next.
+worktree inside an allowlisted ignored directory, and a `..` in the repository field. The branch is pinned in the same
+way: a branch that another worktree has checked out (the filter of the list of worktrees fails, the list is empty, a
+worktree takes the branch right before the deletion), a branch that becomes a symbolic ref to main, a tip that is in
+origin/main while the repository's own main is behind it, a tip that moves after the last listing, and a section of the
+configuration that stays behind. One table injects a fault into each stage that reads or filters the process data, and
+one into three Git commands of the checks (the status, the list of worktrees and the check of the branch after the
+removal); every case writes a marker when the fault fires, so a selector that matches no call fails. A case that can
+delete its worktree has a worktree of its own: a deletion in one case cannot starve the next.
 """
 import os
 import shutil
@@ -190,7 +193,7 @@ class CleanupScriptTests(unittest.TestCase):
 
     def test_apply_removes_a_clean_integrated_worktree_its_branch_and_the_configuration_section_of_the_branch(self):
         self.bundle()
-        git(self.repo, "config", "branch.feat/x.remote", "origin")  # `git branch -d` removed this section, `update-ref -d` does not
+        git(self.repo, "config", "branch.feat/x.remote", "origin")  # `git branch -d` removes this section itself
         git(self.repo, "config", "branch.feat/x.merge", "refs/heads/feat/x")
         self.assertIn("branch.feat/x.remote=origin", git(self.repo, "config", "--list"))  # the precondition: the section exists
         rc, out = self.run_script("apply")
@@ -759,9 +762,9 @@ class CleanupScriptTests(unittest.TestCase):
 
     # --- what a description of the script must say (header and universal rules) ---
 
-    def test_a_branch_whose_tip_is_in_origin_main_is_deleted_although_the_repositorys_own_main_is_behind_it(self):
-        # the only criterion for the branch is its ancestry in origin/main; the merged check of `git branch -d`, which refused
-        # this case, is not repeated
+    def test_a_refused_branch_delete_leaves_the_branch_after_the_worktree_is_removed(self):
+        # the tip is in origin/main (gate 6 verifies that), but the repository's own main is behind it: `git branch -d` refuses
+        # the branch, and the script reports a retained branch with the reason, not a success
         with open(os.path.join(self.wt, "b.txt"), "w") as fh:
             fh.write("more\n")
         git(self.wt, "add", "-A")
@@ -771,10 +774,15 @@ class CleanupScriptTests(unittest.TestCase):
         self.assertEqual(git(self.repo, "rev-list", "--count", "main..origin/main"), "1")  # the precondition: the local main is behind
         self.write_worklist()
         rc, out = self.run_script("apply")
-        self.assertEqual(rc, 0, out)
+        self.assertEqual(rc, 0, out)  # a partial outcome is a skip, not a run stop
+        self.assertIn("all gates pass", out)
         self.assertFalse(os.path.exists(self.wt))
-        self.assertEqual(git(self.repo, "branch", "--list", "feat/x"), "")
-        self.assertIn("=== skipped: none", out)
+        self.assertNotIn(self.wt, git(self.repo, "worktree", "list"))
+        self.assertIn("feat/x", git(self.repo, "branch", "--list", "feat/x"))
+        self.assertIn("SKIP: [r1] branch -d feat/x refused (exit 1)", out)
+        self.assertIn("=== skipped:\n - [r1] branch -d feat/x refused", out)
+        self.assertRegex(out, r"the branch stays: error: .*feat/x. is not fully merged")  # Git's own reason comes first
+        self.assertIn("the script verified the tip in origin/main (gate 6); git branch -d also refuses a tip that the branch's upstream does not contain (the repository's HEAD, for a branch without upstream)", out)
 
     def test_an_ignored_file_inside_an_allowlisted_path_is_not_examined_and_is_removed_with_the_worktree(self):
         os.makedirs(os.path.join(self.wt, "__pycache__"))
@@ -1037,61 +1045,166 @@ class CleanupScriptTests(unittest.TestCase):
 
     # a branch whose tip moved after the checks is not left deleted
 
-    def test_a_branch_whose_tip_moves_right_before_its_deletion_is_retained_at_the_tip_that_moved(self):
+    def test_a_branch_whose_tip_moves_after_the_last_listing_is_retained_by_the_re_check_right_before_the_deletion(self):
         moved = os.path.join(self.t, "moved.sha")
-        # the stub acts on the call that deletes the branch (`branch -d` in the script before the fix, `update-ref -d` after it):
-        # it moves the branch and the repository's own main to a new commit first, so that even `git branch -d` accepts it
+        # the stub acts on the listing of worktrees after the removal, the last Git call before the re-check of the tip: it
+        # moves the branch and the repository's own main to a new commit, so that `git branch -d` would accept the new tip
         bindir = self.stub_bin("git", (
             'case "$*" in\n'
-            ' *" branch -d "*|*" update-ref -d "*)\n'
-            '  new=$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid '
+            ' *"worktree list --porcelain"*)\n'
+            '  if [ ! -e "$TT_WT" ]; then\n'
+            '   new=$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid '
             '%(git)s -C "$TT_REPO" commit-tree -p refs/heads/feat/x -m moved "refs/heads/feat/x^{tree}") || exit 99\n'
-            '  %(git)s -C "$TT_REPO" update-ref refs/heads/feat/x "$new" || exit 99\n'
-            '  %(git)s -C "$TT_REPO" update-ref refs/heads/main "$new" || exit 99\n'
-            '  echo "$new" > "$TT_MOVED";;\n'
+            '   %(git)s -C "$TT_REPO" update-ref refs/heads/feat/x "$new" || exit 99\n'
+            '   %(git)s -C "$TT_REPO" update-ref refs/heads/main "$new" || exit 99\n'
+            '   echo "$new" > "$TT_MOVED"\n'
+            '  fi;;\n'
             'esac\n'
             'exec %(git)s "$@"' % {"git": shutil.which("git")}))
-        rc, out = self.run_script("apply", {"PATH": bindir, "TT_REPO": self.repo, "TT_MOVED": moved})
+        rc, out = self.run_script("apply", {"PATH": bindir, "TT_REPO": self.repo, "TT_MOVED": moved, "TT_WT": self.wt})
         self.assertEqual(rc, 0, out)  # a partial outcome is a skip, not a run stop
         with open(moved) as fh:
             new = fh.read().strip()
         self.assertEqual(git(self.repo, "rev-list", "--count", "origin/main..%s" % new), "1")  # the precondition: the tip that moved is outside origin/main
         self.assertEqual(git(self.repo, "branch", "--list", "feat/x").strip().lstrip("+ "), "feat/x", out)
-        self.assertEqual(git(self.repo, "rev-parse", "refs/heads/feat/x"), new, out)  # never deleted: it stays at the tip that moved
+        self.assertEqual(git(self.repo, "rev-parse", "refs/heads/feat/x"), new, out)  # it stays at the tip that moved
         self.assertFalse(os.path.exists(self.wt))  # the documented partial outcome: the worktree is gone
-        self.assertIn("SKIP: [r1] feat/x: the compare-and-delete at the verified tip", out)
-        self.assertNotIn("Deleted branch", out)
+        self.assertIn("SKIP: [r1] feat/x: tip changed at re-check", out)
+        self.assertNotIn("$ git -C %s branch -d" % self.repo, out)  # the deletion was never attempted
 
-    def test_a_branch_that_another_worktree_has_checked_out_after_the_removal_is_never_deleted(self):
-        # `update-ref -d` does not refuse such a branch: the script's own check after the removal must
-        other = os.path.join(self.scratch, "other-" + uuid.uuid4().hex[:8])
-        bindir = self.stub_bin("git", (
+    def other_worktree_stub(self, extra_cases=""):
+        """A `git` stub: a real `git worktree remove` is followed by a new worktree on feat/x (TT_OTHER), so that the branch is checked
+        out elsewhere when the script reaches it; `extra_cases` are further `case` branches, put before the pass-through."""
+        return self.stub_bin("git", (
             'case "$*" in\n'
-            ' *" worktree remove "*)\n'  # remove for real, then put a new worktree on the branch
+            ' *" worktree remove "*)\n'
             '  %(git)s "$@"; rc=$?\n'
             '  [ $rc -eq 0 ] && %(git)s -C "$TT_REPO" worktree add -q "$TT_OTHER" feat/x\n'
             '  exit $rc;;\n'
+            '%(extra)s'
+            'esac\n'
+            'exec %(git)s "$@"' % {"git": shutil.which("git"), "extra": extra_cases}))
+
+    def assert_checked_out_elsewhere_and_kept(self, out, other, reason):
+        self.assertEqual(os.path.isdir(other), True, "the other worktree is gone: " + out)  # the precondition
+        self.assertFalse(os.path.exists(self.wt))  # the documented partial outcome: the worktree is gone
+        self.assertEqual(git(self.repo, "branch", "--list", "feat/x").strip().lstrip("+ "), "feat/x", out)
+        self.assertIn(other, git(self.repo, "worktree", "list"))
+        self.assertIn("SKIP: [r1] ", out)
+        self.assertIn(reason, out)
+
+    def test_a_branch_that_another_worktree_has_checked_out_after_the_removal_is_never_deleted(self):
+        other = os.path.join(self.scratch, "other-" + uuid.uuid4().hex[:8])
+        rc, out = self.run_script("apply", {"PATH": self.other_worktree_stub(), "TT_REPO": self.repo, "TT_OTHER": other})
+        self.assertEqual(rc, 0, out)
+        self.assert_checked_out_elsewhere_and_kept(out, other, "feat/x: still checked out")
+        self.assertNotIn("$ git -C %s branch -d" % self.repo, out)  # the script's own check stopped it
+
+    def test_a_failing_filter_of_the_worktree_list_keeps_a_branch_that_another_worktree_has_checked_out(self):
+        other = os.path.join(self.scratch, "other-" + uuid.uuid4().hex[:8])
+        marker = os.path.join(self.t, "fired-grep")
+        # the stub acts on the one `grep` of the script that looks for the branch in the list of worktrees: the other worktree
+        # appears, then the filter exits 42 (a status that the script must not read as "no match")
+        bindir = self.stub_bin("grep", (
+            'case "$*" in\n'
+            ' *"-qx -- branch refs/heads/feat/x"*)\n'
+            '  : > "$TT_MARK"; %(git)s -C "$TT_REPO" worktree add -q "$TT_OTHER" feat/x; echo "grep: boom" >&2; exit 42;;\n'
+            'esac\n'
+            'exec %(grep)s "$@"' % {"git": shutil.which("git"), "grep": shutil.which("grep")}))
+        rc, out = self.run_script("apply", {"PATH": bindir, "TT_REPO": self.repo, "TT_OTHER": other, "TT_MARK": marker})
+        self.assertTrue(os.path.exists(marker), "the fault never fired, so nothing was proved: " + out)
+        self.assertEqual(rc, 0, out)
+        self.assert_checked_out_elsewhere_and_kept(out, other, "the filter of the worktree list failed (exit 42)")
+        self.assertNotIn("$ git -C %s branch -d" % self.repo, out)  # the deletion was never attempted
+
+    def test_an_empty_but_successful_list_of_worktrees_keeps_a_branch_that_another_worktree_has_checked_out(self):
+        other = os.path.join(self.scratch, "other-" + uuid.uuid4().hex[:8])
+        marker = os.path.join(self.t, "fired-empty-list")
+        bindir = self.other_worktree_stub(
+            ' *"worktree list --porcelain"*)\n'
+            '  if [ ! -e "$TT_WT" ]; then : > "$TT_MARK"; exit 0; fi;;\n')  # after the removal: no rows, exit 0
+        rc, out = self.run_script("apply", {"PATH": bindir, "TT_REPO": self.repo, "TT_OTHER": other, "TT_WT": self.wt, "TT_MARK": marker})
+        self.assertTrue(os.path.exists(marker), "the fault never fired, so nothing was proved: " + out)
+        self.assertEqual(rc, 0, out)
+        self.assert_checked_out_elsewhere_and_kept(out, other, "the worktree list after the removal was empty")
+        self.assertNotIn("$ git -C %s branch -d" % self.repo, out)
+
+    def test_a_branch_that_a_worktree_acquires_right_before_the_deletion_is_refused_by_git_and_retained(self):
+        other = os.path.join(self.scratch, "other-" + uuid.uuid4().hex[:8])
+        marker = os.path.join(self.t, "fired-at-delete")
+        # the stub acts on the call that deletes the branch (`branch -d` in the script, `update-ref -d` in commit 55ba25e): a worktree
+        # takes the branch, then the call goes on; only Git can refuse it now, because the script's last listing is past
+        bindir = self.stub_bin("git", (
+            'case "$*" in\n'
+            ' *" branch -d "*|*" update-ref -d "*)\n'
+            '  : > "$TT_MARK"; %(git)s -C "$TT_REPO" worktree add -q "$TT_OTHER" feat/x || exit 99;;\n'
             'esac\n'
             'exec %(git)s "$@"' % {"git": shutil.which("git")}))
-        rc, out = self.run_script("apply", {"PATH": bindir, "TT_REPO": self.repo, "TT_OTHER": other})
+        rc, out = self.run_script("apply", {"PATH": bindir, "TT_REPO": self.repo, "TT_OTHER": other, "TT_MARK": marker})
+        self.assertTrue(os.path.exists(marker), "the fault never fired, so nothing was proved: " + out)
         self.assertEqual(rc, 0, out)
-        self.assertTrue(os.path.isdir(other), "the stub did not add the worktree: " + out)  # the precondition
-        self.assertFalse(os.path.exists(self.wt))
-        self.assertEqual(git(self.repo, "branch", "--list", "feat/x").strip().lstrip("+ "), "feat/x", out)
-        self.assertIn("SKIP: [r1] feat/x: still checked out", out)
-        self.assertNotIn("$ git -C %s update-ref -d" % self.repo, out)  # the deletion was never attempted
+        self.assert_checked_out_elsewhere_and_kept(out, other, "branch -d feat/x refused (exit 1)")
+        self.assertNotIn("Deleted branch", out)
+
+    def test_a_branch_that_became_a_symbolic_ref_to_main_at_the_deletion_removes_only_the_alias(self):
+        marker = os.path.join(self.t, "fired-symref")
+        main_before = git(self.repo, "rev-parse", "refs/heads/main")
+        # the stub acts on the call that deletes the branch: feat/x becomes a symbolic ref to main, which is checked out in the
+        # repository and is not in the worklist
+        bindir = self.stub_bin("git", (
+            'case "$*" in\n'
+            ' *" branch -d "*|*" update-ref -d "*)\n'
+            '  : > "$TT_MARK"; %(git)s -C "$TT_REPO" symbolic-ref refs/heads/feat/x refs/heads/main || exit 99;;\n'
+            'esac\n'
+            'exec %(git)s "$@"' % {"git": shutil.which("git")}))
+        rc, out = self.run_script("apply", {"PATH": bindir, "TT_REPO": self.repo, "TT_MARK": marker})
+        self.assertTrue(os.path.exists(marker), "the fault never fired, so nothing was proved: " + out)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(git(self.repo, "rev-parse", "--verify", "refs/heads/main"), main_before, out)  # main survives, unchanged
+        self.assertEqual(git(self.repo, "symbolic-ref", "--short", "HEAD"), "main")  # and is still the checked-out branch
+        self.assertEqual(git(self.repo, "branch", "--list", "feat/x"), "")  # only the alias is gone
+
+    def make_a_leftover_section(self):
+        """The section [branch "feat/x"] of the configuration, and a stale lock file that makes every write of the configuration fail,
+        so that the section stays when the branch is deleted."""
+        git(self.repo, "config", "branch.feat/x.remote", "origin")
+        git(self.repo, "config", "branch.feat/xy.remote", "origin")  # another branch whose name starts the same: it must stay and not count
+        lock = os.path.join(self.repo, ".git", "config.lock")
+        open(lock, "w").close()
+        self.addCleanup(lambda: os.path.exists(lock) and os.remove(lock))
+        return lock
 
     def test_a_configuration_section_that_cannot_be_removed_is_reported_as_a_leftover_and_changes_no_exit_code(self):
-        git(self.repo, "config", "branch.feat/x.remote", "origin")
-        marker = os.path.join(self.t, "fired-config")
-        bindir = self.stub_bin("git", 'if printf "%%s" "$*" | grep -q -F -e "config --remove-section"; then : > "$TT_MARK"; echo "error: boom" >&2; exit 255; fi\nexec %s "$@"'
-                               % shutil.which("git"))
-        rc, out = self.run_script("apply", {"PATH": bindir, "TT_MARK": marker})
-        self.assertTrue(os.path.exists(marker), "the fault never fired: " + out)
+        self.make_a_leftover_section()
+        rc, out = self.run_script("apply")
         self.assertEqual(rc, 0, out)
         self.assertEqual(git(self.repo, "branch", "--list", "feat/x"), "")  # the branch itself is deleted
         self.assertIn("LEFTOVER: the section [branch \"feat/x\"]", out)
         self.assertIn("=== skipped: none", out)  # no new outcome
+        self.assertIn("branch.feat/x.remote=origin", git(self.repo, "config", "--list"))  # the precondition holds afterwards: it is still there
+
+    def test_a_failed_configuration_removal_prints_a_leftover_whatever_its_diagnostic_says(self):
+        self.make_a_leftover_section()
+        marker = os.path.join(self.t, "fired-config")
+        bindir = self.stub_bin("git", 'if printf "%%s" "$*" | grep -q -F -e "config --remove-section"; then : > "$TT_MARK"; echo "error: no such section check failed" >&2; exit 255; fi\nexec %s "$@"'
+                               % shutil.which("git"))
+        rc, out = self.run_script("apply", {"PATH": bindir, "TT_MARK": marker})
+        self.assertTrue(os.path.exists(marker), "the fault never fired, so nothing was proved: " + out)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("LEFTOVER: the section [branch \"feat/x\"]", out)
+        self.assertIn("no such section check failed", out)
+        self.assertIn("=== skipped: none", out)
+
+    def test_a_branch_whose_name_starts_a_longer_branch_name_does_not_count_the_other_configuration_section_as_a_leftover(self):
+        git(self.repo, "config", "branch.feat/xy.remote", "origin")  # the section of a branch named feat/xy
+        git(self.repo, "config", "branch.feat/x.y.remote", "origin")  # the section of a branch named feat/x.y: its keys start with `branch.feat/x.`
+        rc, out = self.run_script("apply")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(git(self.repo, "branch", "--list", "feat/x"), "")
+        self.assertNotIn("LEFTOVER", out)
+        listed = git(self.repo, "config", "--list")
+        self.assertIn("branch.feat/xy.remote=origin", listed)  # the other sections are untouched
+        self.assertIn("branch.feat/x.y.remote=origin", listed)
 
     # the repository field stays inside TT_WORKSPACE
 

@@ -19,8 +19,8 @@
 #                       a worktree named there is in use. The file must exist.
 #
 # It removes a worktree and its branch only when every gate passes. Nothing is guessed, and the script never uses a
-# force option (`git worktree remove`, and `git update-ref -d` with the verified tip as the expected value). A dry run
-# runs every check and prints the planned commands; it changes nothing. A gate failure has one of two effects.
+# force option (`git worktree remove` and `git branch -d` only). A dry run runs every check and prints the planned
+# commands; it changes nothing. A gate failure has one of two effects.
 #
 # Run stops: the whole run ends at once (STOP, exit 1; exit 2 for the usage cases), in a dry run as well. Nothing more
 # is removed. Except for the last one, they are checked for every item before any item is gated:
@@ -57,7 +57,8 @@
 #   5. HEAD is the expected head;
 #   6. HEAD is an ancestor of origin/main, so the branch holds no commit that is not integrated;
 #   7. no index entry carries a flag that hides a change from `git status` (`git ls-files -v` shows every entry as `H`:
-#      assume-unchanged and skip-worktree entries block the item, and so does a sparse checkout, which uses the latter);
+#      assume-unchanged and skip-worktree entries block the item; a sparse checkout is blocked only through such an entry,
+#      so one whose entries all show `H` passes);
 #      and `git status --ignored`, run with --untracked-files=normal and --ignore-submodules=none whatever the
 #      configuration says and with its exit status read, shows nothing but `!!` entries that the allowlist below names:
 #      caches, and the installed payload of a ToolTempest pin (scripts/, schemas/, docs/tooltempest/ and the receipt;
@@ -73,11 +74,13 @@
 # after the last slow step and just before the removal (a failure skips the item "at apply time"); then `git worktree
 # remove` (a refusal skips the item); then it checks that the path is gone (run stop, above), that the branch still
 # exists, that its tip is the one before the removal, and that no worktree has it checked out (a failure skips the item
-# and leaves the branch as it is; so does a Git command of these checks that exits non-zero: its status is never read as
-# "the branch is not checked out" or as "vanished"); then a compare-and-delete of the branch ref, `git update-ref -d
-# refs/heads/BRANCH TIP`, which Git refuses when the ref no longer holds the verified tip (a refusal skips the item and
-# leaves the branch); then it removes the `branch.NAME` section of the configuration, which `update-ref` leaves behind (a
-# failure prints a LEFTOVER line; it adds no skip and no exit code).
+# and leaves the branch as it is; so does a Git command of these checks that exits non-zero, an empty list of worktrees
+# (a list always names the main worktree) and a failed filter of that list: none of them is read as "the branch is not
+# checked out"; the one exception is `rev-parse -q --verify` exit 1, which means that the branch vanished); then it reads the
+# branch tip once more, immediately before the deletion, and skips the item if it changed; then `git branch -d` (a refusal
+# skips the item and leaves the branch); then it lists the keys of the configuration, and for a `branch.NAME` section that
+# `git branch -d` left behind it runs `git config --remove-section`, and a failure there prints a LEFTOVER line (it adds no
+# skip and no exit code).
 #
 # A backup bundle is not a gate and never authorizes removal: a branch with commits outside origin/main is refused
 # whatever the bundle holds. The script does not check who runs it.
@@ -100,12 +103,14 @@
 #     read once at the start of the run (a dry run decides on that reading) and, in apply mode, once more for each item
 #     just before `git worktree remove`; that last reading authorizes the removal. A process that starts after it, and a
 #     commit, a file or a symlink that appears after the check of its gate and before the removal, are not detected.
-#   - The branch is deleted by a compare-and-delete at the tip that the gates verified (apply mode stops at the item if the
-#     tip is not the expected head, and the re-check after the removal compares the tip again), so a branch whose tip changed
-#     after that is never deleted: the ref stays and the item is skipped. `git branch -d` and its merged-into-HEAD check are
-#     not used: the tip's ancestry in origin/main (gate 6) is the criterion, and it is checked once. `update-ref` does not
-#     refuse a branch that another worktree has checked out; the check after the removal does, and a failure of that check
-#     (a non-zero exit of the listing) skips the item too.
+#   - The branch is deleted by `git branch -d`, so Git itself refuses, at the moment of deletion, a branch that any worktree has
+#     checked out, deletes a symbolic ref itself and never its target, and refuses a tip that the branch's upstream does not
+#     contain (the repository's HEAD, for a branch without upstream). The last refusal also hits a tip that gate 6 verified in
+#     origin/main when the repository's own main is behind origin/main: the worktree is removed, the branch stays, the item is
+#     skipped with the reason, and the operator deletes the branch after updating that main. `git branch -d` reads the tip
+#     again after the script's last read, which happens immediately before the call: a tip that moves in between to a commit
+#     that the upstream (or the HEAD) contains is deleted. The ancestry check of gate 6 runs once per gate pass (twice in apply
+#     mode), not at the moment of deletion.
 #   - Gate 7 passes an ignored entry that the allowlist names. A modified, staged or untracked entry, and an ignored
 #     entry that the allowlist does not name, block the item. The index flags, `--untracked-files=normal` and
 #     `--ignore-submodules=none` close the ways to hide a change from `git status` that were reproduced; other settings
@@ -113,17 +118,17 @@
 #     verified. A nested repository is found by a `.git` or `objects` entry; a directory with such a name that is no
 #     repository also blocks.
 #   - A partial outcome is possible. When `git worktree remove` has exited 0 and then the branch tip has changed,
-#     another worktree has the branch checked out, or the compare-and-delete fails, the worktree is removed and the
+#     another worktree has the branch checked out, or `git branch -d` refuses, the worktree is removed and the
 #     branch stays; if the branch has vanished, the script only reports that. After its `=== [R] PATH` heading line,
 #     such an item prints, in this order: the two lines of the process reading taken just before the removal; the
 #     command line `$ git -C REPO worktree remove PATH` and the line `[exit 0]` followed by Git's output (normally
-#     none); for a failed compare-and-delete, also the command line `$ git -C REPO update-ref -d refs/heads/BRANCH TIP`
-#     and `[exit N]` with Git's message; and a SKIP line. The other three cases print nothing between the `[exit 0]`
+#     none); for a `git branch -d` refusal, also the command line `$ git -C REPO branch -d BRANCH` and `[exit N]` with
+#     Git's message; and a SKIP line. The other three cases print nothing between the `[exit 0]`
 #     line and their SKIP line. The script goes on with the next item, lists the item under `=== skipped:` in its last
 #     lines, and exits 0. The directory and Git's registration of the worktree are gone. The test suite reproduces the
-#     failed compare-and-delete (a tip that moves right before the deletion), the branch checked out in another
-#     worktree, and the failure of each Git command of the checks after the removal; the vanished branch and the tip
-#     that changed at the re-check are read from the code.
+#     `git branch -d` refusal (a tip that is in origin/main while the repository's own main is behind it), the branch
+#     checked out in another worktree, and the failure of each Git command and of the filter of the checks after the
+#     removal; the vanished branch and the tip that changed at the re-check are read from the code.
 #   - The allowlist matches the paths that `git status --ignored` prints, not the content behind them. Git prints a
 #     wholly ignored directory as one entry, and an allowlisted path covers every file inside it, except a `.git` or an
 #     `objects` entry (gate 7). Such a file is not read, compared or counted as a change, and `git worktree remove` does
@@ -323,7 +328,7 @@ EOF
 
 echo; echo "### planned commands (for worktrees whose gates pass)"
 while IFS='|' read -r R P TIP BR; do [ -z "$R" ] && continue
-  echo "git -C $M/$R worktree remove $P"; echo "git -C $M/$R update-ref -d refs/heads/$BR <the verified tip>   # after the remove, with tip re-check"
+  echo "git -C $M/$R worktree remove $P"; echo "git -C $M/$R branch -d $BR   # after the remove, with tip re-check"
 done <<EOF
 $PASSED
 EOF
@@ -345,21 +350,47 @@ while IFS='|' read -r R P TIP BR; do
   OUT=$($G worktree remove "$P" 2>&1); rc=$?; echo "[exit $rc] $OUT"
   if [ $rc -ne 0 ]; then skip "[$R] $P: worktree remove refused (exit $rc): $OUT"; continue; fi
   [ ! -e "$P" ] || die "path still exists after remove"
-  # `rev-parse -q --verify` exits 1 for a ref that does not exist; any other status is a check that did not run
+  # the checks of the branch, in this order; each of them keeps the branch when it cannot be made. A listing of worktrees
+  # always names the main worktree, so an empty listing is a failed one; `grep -q` exits 1 for "no match" and 2 or more for
+  # an error, and only 1 means that no worktree has the branch checked out
+  LST=$($G worktree list --porcelain) || { skip "[$R] $BR: the worktree list could not be read after the removal (exit $?)"; continue; }
+  [ -n "$LST" ] || { skip "[$R] $BR: the worktree list after the removal was empty, so it cannot be told whether a worktree has the branch"; continue; }
+  printf '%s\n' "$LST" | grep -qx -- "branch refs/heads/$BR"; rc=$?
+  case $rc in
+    0) skip "[$R] $BR: still checked out"; continue;;
+    1) ;;
+    *) skip "[$R] $BR: the filter of the worktree list failed (exit $rc), so it cannot be told whether a worktree has the branch"; continue;;
+  esac
+  # the tip is read once more immediately before the deletion; `rev-parse -q --verify` exits 1 for a ref that does not exist,
+  # and any other status is a check that did not run
   cur2=$($G rev-parse -q --verify "refs/heads/$BR"); rc=$?
   if [ $rc -ne 0 ]; then
     [ $rc -eq 1 ] && skip "[$R] $BR: vanished" || skip "[$R] $BR: could not be re-checked after the removal (exit $rc)"; continue
   fi
   [ "$cur2" = "$cur" ] || { skip "[$R] $BR: tip changed at re-check"; continue; }
-  LST=$($G worktree list --porcelain) || { skip "[$R] $BR: the worktree list could not be read after the removal (exit $?)"; continue; }
-  printf '%s\n' "$LST" | grep -qx -- "branch refs/heads/$BR" && { skip "[$R] $BR: still checked out"; continue; }
-  # compare-and-delete: Git deletes the ref only if it still holds the verified tip. `update-ref` does not refuse a branch that
-  # another worktree has checked out; the check above does, and it fails closed. It also leaves the branch's configuration.
-  echo "\$ git -C $REPO update-ref -d refs/heads/$BR $cur"
-  OUT=$($G update-ref -d "refs/heads/$BR" "$cur" 2>&1); rc=$?; echo "[exit $rc] $OUT"
-  if [ $rc -ne 0 ]; then skip "[$R] $BR: the compare-and-delete at the verified tip ${cur:0:12} failed (exit $rc): $OUT"; continue; fi
-  OUT=$(LC_ALL=C $G config --remove-section "branch.$BR" 2>&1); rc=$?   # exit 128 with "no such section": the branch had none
-  case "$rc:$OUT" in 0:*|*"no such section"*) ;; *) echo "   LEFTOVER: the section [branch \"$BR\"] of the configuration of $REPO was not removed (exit $rc): $OUT";; esac
+  # Git refuses here a branch that any worktree has checked out, at the moment of deletion, and deletes a symbolic ref
+  # itself, never its target; it also refuses a tip that the branch's upstream does not contain (the repository's HEAD, for a
+  # branch without upstream), although gate 6 has verified the tip against origin/main
+  echo "\$ git -C $REPO branch -d $BR"
+  OUT=$($G branch -d "$BR" 2>&1); rc=$?; echo "[exit $rc] $OUT"
+  if [ $rc -ne 0 ]; then
+    skip "[$R] branch -d $BR refused (exit $rc), the branch stays: $OUT -- the script verified the tip in origin/main (gate 6); git branch -d also refuses a tip that the branch's upstream does not contain (the repository's HEAD, for a branch without upstream), and a branch that a worktree has checked out"; continue
+  fi
+  # `git branch -d` removes the branch.NAME section of the configuration and only warns when it cannot. What is left is found by
+  # listing the keys, not by the text of a message: a key of exactly this section is `branch.NAME.` plus a name with no dot
+  KEYS=$($G config --local --name-only --get-regexp '^branch\.' 2>&1); rc=$?   # exit 1: the repository configuration has no such key
+  if [ $rc -eq 0 ]; then
+    LEFT=0
+    while IFS= read -r k; do case "$k" in "branch.$BR."*) case "${k#"branch.$BR."}" in *.*) ;; *) LEFT=1;; esac;; esac; done <<KEYS_EOF
+$KEYS
+KEYS_EOF
+    if [ $LEFT = 1 ]; then
+      OUT=$($G config --remove-section "branch.$BR" 2>&1); rc=$?
+      [ $rc -eq 0 ] || echo "   LEFTOVER: the section [branch \"$BR\"] of the configuration of $REPO was not removed (exit $rc): $OUT"
+    fi
+  elif [ $rc -ne 1 ]; then
+    echo "   LEFTOVER: the configuration of $REPO could not be read, so it is not known whether the section [branch \"$BR\"] is gone (exit $rc): $KEYS"
+  fi
 done <<EOF
 $PASSED
 EOF
