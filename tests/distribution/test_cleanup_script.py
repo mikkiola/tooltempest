@@ -11,12 +11,18 @@ ignored entry (and an unrelated ignored file is not); a branch that is contained
 bundle (and a branch with unique commits is refused with or without one); the script's own invocation is not a live
 process on the worktree (and a foreign process is); an emptied worktree directory is reported with the command that
 prunes it (and a directory that merely holds something else is not).
+
+The process gate is also pinned on the edge of a match (a process in `NAME2` or `radar-NAME` does not use `NAME`, a
+process inside it does, and the session directory name counts only as a whole name), on the reading that authorizes a
+removal (taken after the slow gates and just before it; a tool that fails then skips the item), on the worklist suffix,
+and on the partial outcome and the allowlist limit that the script header states.
 """
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 
@@ -47,6 +53,8 @@ class CleanupScriptTests(unittest.TestCase):
     def setUp(self):
         self.t = os.path.realpath(tempfile.mkdtemp(prefix="ttwt-", dir="/private/tmp"))
         self.addCleanup(shutil.rmtree, self.t, True)
+        self.helpers = []  # processes that a test started to be seen by the script; none may outlive the test
+        self.addCleanup(self.assert_no_helper_left)  # registered before the releases, so it runs after them
         self.ws = os.path.join(self.t, "ws")
         self.bk = os.path.join(self.t, "bk")
         self.scratch = os.path.join(self.t, "scratch")
@@ -494,6 +502,264 @@ class CleanupScriptTests(unittest.TestCase):
         rc, out = self.run_script("apply")
         self.assertIn("directory missing", out)
         self.assertNotIn("all gates pass", out)
+
+    # --- the process gate matches a whole path and a whole name, never a substring ---
+
+    def add_worktree(self, path, branch):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        git(self.repo, "worktree", "add", "-q", "-b", branch, path)
+        return path
+
+    def write_worklist_for(self, suffix, path, branch):
+        head = git(path, "rev-parse", "--short", "HEAD")
+        with open(self.work, "w") as fh:
+            fh.write("r1|%s|%s|%s\n" % (suffix, head, branch))
+
+    def release(self, holder):
+        if holder.poll() is None:
+            os.killpg(holder.pid, 9)  # the holder leads its own session, so its process group is its pid
+        try:
+            holder.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.fail("helper process %d is still running 10 seconds after SIGKILL" % holder.pid)
+
+    def started(self, holder):
+        self.helpers.append(holder)
+        self.addCleanup(self.release, holder)
+        return holder
+
+    def hold_cwd(self, cwd):
+        return self.started(subprocess.Popen(["/bin/sleep", "60"], cwd=cwd, start_new_session=True))
+
+    def hold_naming(self, *names):
+        """A process that only `ps` sees: the names are on its command line, it holds nothing in the worktree."""
+        return self.started(subprocess.Popen(["/bin/sh", "-c", "sleep 60; :", "marker", *names], start_new_session=True))
+
+    def assert_no_helper_left(self):
+        self.assertEqual([h.pid for h in self.helpers if h.poll() is None], [], "a helper process is still running")
+
+    def sibling_pair(self):
+        """W and a sibling whose name contains W's name. Each is the sixth component of its path, so the session
+        directory name that the script derives from the path is the worktree's own name: the case in which matching
+        that name as a substring goes wrong. The worklist selects W by its name alone."""
+        name = "w" + uuid.uuid4().hex[:8]
+        w = self.add_worktree(os.path.join(self.scratch, name), "feat/" + name)
+        sibling = self.add_worktree(os.path.join(self.scratch, "radar-" + name), "feat/radar-" + name)
+        os.makedirs(os.path.join(w, "sub"))
+        self.write_worklist_for(name, w, "feat/" + name)
+        return w, sibling, name
+
+    def test_a_process_inside_the_worktree_blocks_it_by_working_directory_and_by_command_line(self):
+        w, sibling, name = self.sibling_pair()
+        for label, start in (("working directory in a subdirectory", lambda: self.hold_cwd(os.path.join(w, "sub"))),
+                             ("command line names a subdirectory", lambda: self.hold_naming(os.path.join(w, "sub"))),
+                             ("command line names the worktree", lambda: self.hold_naming(w)),
+                             ("command line names the worktree inside a quoted option",
+                              lambda: self.hold_naming("--folder-uri=file://" + w + "'"))):
+            with self.subTest(label):
+                holder = start()
+                self.assertIsNone(holder.poll(), "the helper process exited before the run")
+                rc, out = self.run_script("dry")
+                self.release(holder)
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("all gates pass", out)
+                self.assertNotIn("gate lsof: none   ps: none", out)
+                self.assertIn("SKIP: [r1] %s" % w, out)
+
+    def test_a_process_in_a_sibling_whose_name_contains_the_worktree_name_does_not_block_it(self):
+        w, sibling, name = self.sibling_pair()
+        longer = self.add_worktree(os.path.join(self.scratch, name + "2"), "feat/%s2" % name)  # W's whole path is a prefix
+        for label, start in (("command line names a file of the sibling", lambda: self.hold_naming(os.path.join(sibling, "a.txt"))),
+                             ("working directory in the sibling", lambda: self.hold_cwd(sibling)),
+                             ("working directory in a worktree whose path starts with W's path", lambda: self.hold_cwd(longer)),
+                             ("command line names a file in that worktree", lambda: self.hold_naming(os.path.join(longer, "a.txt")))):
+            with self.subTest(label):
+                holder = start()
+                self.assertIsNone(holder.poll(), "the helper process exited before the run")
+                rc, out = self.run_script("dry")
+                self.release(holder)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("gate lsof: none   ps: none", out)
+                self.assertIn("all gates pass", out)
+
+    def test_a_process_outside_both_worktrees_blocks_nothing(self):
+        w, sibling, name = self.sibling_pair()
+        holders = [self.hold_cwd(self.t), self.hold_naming(self.t)]
+        self.assertEqual([h.poll() for h in holders], [None, None], "a helper process exited before the run")
+        rc, out = self.run_script("dry")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("gate lsof: none   ps: none", out)
+        self.assertIn("all gates pass", out)
+
+    def test_a_command_line_that_holds_the_bare_session_directory_name_as_a_token_still_blocks(self):
+        sid = self.suffix.split("/")[0]  # the sixth component of the worktree path; a session id looks like this
+        for label, start in (("a separate argument", lambda: self.hold_naming("--resume", sid)),
+                             ("the value of an option", lambda: self.hold_naming("--session-id=" + sid)),
+                             ("a path component below the session directory", lambda: self.hold_naming("/elsewhere/" + sid + "/notes.txt"))):
+            with self.subTest(label):
+                holder = start()
+                self.assertIsNone(holder.poll(), "the helper process exited before the run")
+                rc, out = self.run_script("dry")
+                self.release(holder)
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("all gates pass", out)
+                self.assertIn(sid, out.split("gate lsof:")[1].split("\n")[0])  # the row that blocks names the session
+                self.assertIn("SKIP: [r1] %s" % self.wt, out)
+
+    def test_a_process_of_the_same_session_that_names_a_file_still_blocks_and_a_longer_name_does_not(self):
+        sid = self.suffix.split("/")[0]
+        sibling = self.add_worktree(self.wt + "-b", "feat/b")  # another worktree of the same session directory
+        for label, start, blocked in (("command line names a file of a worktree of the same session",
+                                       lambda: self.hold_naming(os.path.join(sibling, "a.txt")), True),
+                                      ("command line names only longer names that contain it (AB, .old, _x, x-)",
+                                       lambda: self.hold_naming("--resume", sid + "AB", sid + ".old", sid + "_x", "x-" + sid), False)):
+            with self.subTest(label):
+                holder = start()
+                self.assertIsNone(holder.poll(), "the helper process exited before the run")
+                rc, out = self.run_script("dry")
+                self.release(holder)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual("all gates pass" in out, not blocked, out)
+
+    def test_a_path_without_a_session_directory_component_is_still_blocked_by_the_process_gate(self):
+        short = self.add_worktree(os.path.join(self.t, "short"), "feat/short")  # five components: no sixth one to name a session
+        self.write_worklist_for("short", short, "feat/short")
+        rc, out = self.run_script("dry", {"TT_SCRATCH_PREFIX": self.t + "/"})
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("all gates pass", out)
+        self.assertRegex(out, r"ps: +PID +PPID +COMMAND")  # the empty name matches every row, the header row first, as before
+
+    def test_a_process_that_starts_during_the_gates_is_seen_by_the_reading_taken_just_before_removal(self):
+        marker, pid_file = os.path.join(self.t, "holder.started"), os.path.join(self.t, "holder.pid")
+
+        def kill_holder():  # the process was started by the stub, so the test does not own a Popen object for it
+            try:
+                with open(pid_file) as fh:
+                    pid = int(fh.read().strip())
+                os.kill(pid, 9)
+            except (OSError, ValueError):
+                return  # never started, or already gone
+            deadline = time.time() + 10
+            while time.time() < deadline:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    return
+                time.sleep(0.05)
+            self.fail("helper process %d is still running 10 seconds after SIGKILL" % pid)
+        self.addCleanup(kill_holder)
+        # `git status --ignored` is the slow gate of an item. The stub starts a process with its working directory in
+        # the worktree the first time that gate runs, which is after the process table was first read, and returns
+        # only once `lsof` shows the process there.
+        bindir = self.stub_bin("git", (
+            'case "$*" in\n'
+            ' *"status --porcelain=v1 --ignored"*)\n'
+            '  if [ ! -e "$TT_MARK" ]; then\n'
+            '   : > "$TT_MARK"\n'
+            '   ( cd "$TT_WT" && exec /bin/sleep 60 ) >/dev/null 2>&1 </dev/null &\n'
+            '   pid=$!; echo "$pid" > "$TT_PID"; i=0\n'
+            '   while [ $i -lt 100 ]; do lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | grep -qx "n$TT_WT" && break; /bin/sleep 0.1; i=$((i+1)); done\n'
+            '  fi;;\n'
+            'esac\n'
+            'exec %s "$@"' % shutil.which("git")))
+        rc, out = self.run_script("apply", {"PATH": bindir, "TT_MARK": marker, "TT_PID": pid_file, "TT_WT": self.wt})
+        self.assertTrue(os.path.exists(marker), "the stub did not start the process: " + out)
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(os.path.isdir(self.wt), out)  # a process works in it: it must not be removed
+        self.assertEqual(git(self.repo, "branch", "--list", "feat/x").strip().lstrip("+ "), "feat/x")
+        self.assertIn("SKIP: [r1] %s: gate failed at apply time" % self.wt, out)
+        self.assertNotIn("worktree remove %s\n[exit" % self.wt, out)
+
+    def test_ps_or_lsof_that_fails_or_prints_nothing_at_apply_time_skips_the_item(self):
+        # The first reading of the run works (the stub is the real tool), so the item passes every gate on it. The reading
+        # that authorizes the removal is the second one: the stub then fails, or prints nothing, and the item is skipped.
+        for tool, only_when, failure, reason in (
+                ("ps", "*pid,ppid,command*", 'echo "ps: boom" >&2; exit 1', "ps unusable: exit 1"),
+                ("ps", "*pid,ppid,command*", "exit 0", "ps unusable: no output"),
+                ("lsof", "*", 'echo "lsof: boom" >&2; exit 1', "lsof unusable: exit 1"),
+                ("lsof", "*", "exit 0", "lsof unusable: no output")):
+            with self.subTest(tool=tool, failure=failure):
+                counter = os.path.join(self.t, "count-" + uuid.uuid4().hex)  # counts the readings of the process table or the open-file list
+                bindir = self.stub_bin(tool, (
+                    'case "$*" in\n'
+                    ' %s) n=0; [ -e "$TT_COUNT" ] && read -r n < "$TT_COUNT"; n=$((n+1)); echo "$n" > "$TT_COUNT"\n'
+                    '  [ "$n" -lt 2 ] || { %s; };;\n'
+                    'esac\n'
+                    'exec %s "$@"' % (only_when, failure, shutil.which(tool))))
+                rc, out = self.run_script("apply", {"PATH": bindir, "TT_COUNT": counter})
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("WARNING", out)  # the first reading was usable
+                self.assertIn("all gates pass", out)
+                self.assertIn(reason, out)
+                self.assertIn("SKIP: [r1] %s: gate failed at apply time" % self.wt, out)
+                self.assertTrue(os.path.isdir(self.wt), out)
+                self.assertEqual(git(self.repo, "branch", "--list", "feat/x").strip().lstrip("+ "), "feat/x")
+                self.assertNotIn("worktree remove %s\n[exit" % self.wt, out)
+
+    # --- the worklist suffix ---
+
+    def test_a_worklist_suffix_selects_a_path_only_when_it_ends_with_it_at_a_component_boundary(self):
+        w, sibling, name = self.sibling_pair()
+        rc, out = self.run_script("dry")  # the suffix is W's name; the sibling's path ends with it too, after a hyphen
+        self.assertEqual(rc, 0, out)
+        self.assertIn("[r1] %s\n" % w, out)
+        self.assertNotIn("[r1] %s\n" % sibling, out)
+        for suffix in (name[1:], "/" + name, name + "/"):
+            with self.subTest(suffix=suffix):
+                self.write_worklist_for(suffix, w, "feat/" + name)
+                rc, out = self.run_script("dry")
+                self.assertEqual(rc, 1, out)
+                self.assertIn("found 0", out)
+        a = self.add_worktree(os.path.join(self.scratch, "a" + name, "leaf-" + name), "feat/a" + name)
+        self.add_worktree(os.path.join(self.scratch, "b" + name, "leaf-" + name), "feat/b" + name)
+        self.write_worklist_for("leaf-" + name, a, "feat/a" + name)
+        rc, out = self.run_script("dry")  # two worktrees end with /leaf-NAME: nothing is guessed
+        self.assertEqual(rc, 1, out)
+        self.assertIn("found 2", out)
+
+    def test_a_backslash_in_a_worklist_suffix_is_plain_text_and_never_selects_another_path(self):
+        token = "d" + uuid.uuid4().hex[:8]
+        one = self.add_worktree(os.path.join(self.scratch, token, "a\\b"), "feat/one")  # one backslash
+        two = self.add_worktree(os.path.join(self.scratch, token, "a\\\\b"), "feat/two")  # two backslashes
+        self.write_worklist_for(token + "/a\\\\b", two, "feat/two")  # the operator means the path with two
+        rc, out = self.run_script("dry")
+        self.assertEqual(rc, 1, out)
+        stops = [l for l in out.splitlines() if l.startswith("STOP:")]
+        self.assertEqual(len(stops), 1, out)
+        self.assertIn(two, stops[0])  # not `one`: awk read the two backslashes of the suffix as one escape
+        self.assertNotIn(one, stops[0])
+        self.assertIn("backslash", stops[0])  # such a path is refused by name, not by an accident of the later lookups
+        self.assertTrue(os.path.isdir(one) and os.path.isdir(two))
+
+    # --- what a description of the script must say (header and universal rules) ---
+
+    def test_a_refused_branch_delete_leaves_the_branch_after_the_worktree_is_removed(self):
+        with open(os.path.join(self.wt, "b.txt"), "w") as fh:
+            fh.write("more\n")
+        git(self.wt, "add", "-A")
+        git(self.wt, "commit", "-q", "-m", "integrated elsewhere")
+        git(self.repo, "push", "-q", "origin", "feat/x:main")  # origin/main holds the tip; the local main does not
+        git(self.repo, "fetch", "-q", "origin")
+        self.write_worklist()
+        rc, out = self.run_script("apply")
+        self.assertEqual(rc, 0, out)  # a partial outcome is a skip, not a run stop
+        self.assertIn("all gates pass", out)
+        self.assertFalse(os.path.exists(self.wt))
+        self.assertNotIn(self.wt, git(self.repo, "worktree", "list"))
+        self.assertIn("feat/x", git(self.repo, "branch", "--list", "feat/x"))
+        self.assertIn("SKIP: [r1] branch -d feat/x refused (exit 1)", out)
+        self.assertIn("=== skipped:\n - [r1] branch -d feat/x refused", out)
+
+    def test_an_ignored_file_inside_an_allowlisted_path_is_not_examined_and_is_removed_with_the_worktree(self):
+        os.makedirs(os.path.join(self.wt, "__pycache__"))
+        only_copy = os.path.join(self.wt, "__pycache__", "only-copy.txt")
+        with open(only_copy, "w") as fh:
+            fh.write("not anywhere else\n")
+        rc, out = self.run_script("apply")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 entries, all '!!' allowlisted: yes", out)  # the directory is one entry; its content is not read
+        self.assertFalse(os.path.exists(only_copy))
+        self.assertFalse(os.path.exists(self.wt))
 
 
 if __name__ == "__main__":
