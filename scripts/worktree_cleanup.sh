@@ -62,7 +62,7 @@
 # after the last slow step and just before the removal (a failure skips the item "at apply time"); then `git worktree
 # remove` (a refusal skips the item); then it checks that the path is gone (run stop, above), that the branch still
 # exists, that its tip is the one before the removal, and that no worktree has it checked out (a failure skips the item
-# and keeps the branch); then `git branch -d` (a refusal skips the item).
+# and leaves the branch as it is); then `git branch -d` (a refusal skips the item).
 #
 # A backup bundle is not a gate and never authorizes removal: a branch with commits outside origin/main is refused
 # whatever the bundle holds. The script does not check who runs it.
@@ -81,11 +81,14 @@
 #     and neither is a process that holds nothing in the worktree and names neither the path nor the session directory.
 #   - A partial outcome is possible. When `git worktree remove` has exited 0 and then the branch tip has changed, another
 #     worktree has the branch checked out, or `git branch -d` refuses, the worktree is removed and the branch stays; if the
-#     branch has vanished, the script only reports that. For a `git branch -d` refusal it prints `[exit N]` with Git's
-#     message and a SKIP line; for the other cases it prints a SKIP line only. It goes on with the next item, lists the
-#     item under `=== skipped:` in its last lines, and exits 0. The directory and Git's registration of the worktree are
-#     gone. The test suite reproduces the `git branch -d` refusal (a tip that is in origin/main while the repository's own
-#     main is behind it); the other cases are read from the code.
+#     branch has vanished, the script only reports that. After its `=== [R] PATH` heading line, such an item prints, in this
+#     order: the two lines of the process reading taken just before the removal; the command line
+#     `$ git -C REPO worktree remove PATH` and the line `[exit 0]` followed by Git's output (normally none); for a
+#     `git branch -d` refusal, also the command line `$ git -C REPO branch -d BRANCH` and `[exit N]` with Git's message;
+#     and a SKIP line. The other three cases print nothing between the `[exit 0]` line and their SKIP line. The script goes
+#     on with the next item, lists the item under `=== skipped:` in its last lines, and exits 0. The directory and Git's
+#     registration of the worktree are gone. The test suite reproduces the `git branch -d` refusal (a tip that is in
+#     origin/main while the repository's own main is behind it); the other cases are read from the code.
 #   - The allowlist matches the paths that `git status --ignored` prints, not the content behind them. Git prints a
 #     wholly ignored directory as one entry, and an allowlisted path covers every file inside it. Such a file is not read,
 #     compared or counted as a change, and `git worktree remove` does not count an ignored file either, so the file is
