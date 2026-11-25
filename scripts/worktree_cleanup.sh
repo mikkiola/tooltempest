@@ -37,8 +37,9 @@
 # Item gates: an item that fails one is skipped and reported, and the run goes on. Per item, in this order:
 #   1. the directory exists; the registered path is its physical path, so no symlink stands in the path or in one of its
 #      parents (the checks and the deletion then work on one directory); the path holds only printable ASCII characters
-#      (ps and lsof print any other character differently in each locale); and the directory is not empty (an empty
-#      directory is reported with the command that prunes it; the script never prunes);
+#      (ps and lsof print any other character differently in each locale; the rejection holds only while the filter step
+#      that tests the path succeeds, see "What a pass does" below); and the directory is not empty (an empty directory is
+#      reported with the command that prunes it; the script never prunes);
 #   2. the path is not named in the VS Code storage file (a worktree named there is in use);
 #   3. `ps` and `lsof` ran with exit 0 and printed output; otherwise every item that reaches this gate is skipped (the
 #      process gate fails closed);
@@ -78,9 +79,11 @@
 # (a list always names the main worktree) and a failed filter of that list: none of them is read as "the branch is not
 # checked out"; the one exception is `rev-parse -q --verify` exit 1, which means that the branch vanished); then it reads the
 # branch tip once more, immediately before the deletion, and skips the item if it changed; then `git branch -d` (a refusal
-# skips the item and leaves the branch); then it lists the keys of the configuration, and for a `branch.NAME` section that
-# `git branch -d` left behind it runs `git config --remove-section`, and a failure there prints a LEFTOVER line (it adds no
-# skip and no exit code).
+# skips the item and leaves the branch); then it lists the local keys of the configuration (`git config --local`), and for
+# a `branch.NAME` section that `git branch -d` left behind in that listing it runs `git config --remove-section`. It prints
+# a LEFTOVER line when that removal fails and when the listing of the keys fails (a failed removal adds no skip and no exit
+# code; the script exited 0 when the listing failed). A section that comes from an included configuration file is not in
+# that listing: the script does not remove it and prints no LEFTOVER line.
 #
 # A backup bundle is not a gate and never authorizes removal: a branch with commits outside origin/main is refused
 # whatever the bundle holds. The script does not check who runs it.
@@ -99,18 +102,32 @@
 #   - Gate 4 rests on `ps` and `lsof` exiting 0 and printing output. Whether that output is complete (every process,
 #     every open file, the processes of other users) is not verified. A process that holds nothing in the worktree and
 #     names neither the path nor the session directory is not seen.
+#   - The rejection of a path with a character that is not printable ASCII (gate 1) holds only while the filter step that
+#     tests the path succeeds. An independent audit of commit 5a227fd measured this: with an exit 42 and empty output
+#     injected into that step (C locale), a path with a non-ASCII character was admitted, and apply removed the worktree
+#     while a process held it as its working directory.
 #   - Every check is a point-in-time check, and the script takes no lock. The process table and the open-file list are
 #     read once at the start of the run (a dry run decides on that reading) and, in apply mode, once more for each item
 #     just before `git worktree remove`; that last reading authorizes the removal. A process that starts after it, and a
 #     commit, a file or a symlink that appears after the check of its gate and before the removal, are not detected.
-#   - The branch is deleted by `git branch -d`, so Git itself refuses, at the moment of deletion, a branch that any worktree has
-#     checked out, deletes a symbolic ref itself and never its target, and refuses a tip that the branch's upstream does not
-#     contain (the repository's HEAD, for a branch without upstream). The last refusal also hits a tip that gate 6 verified in
-#     origin/main when the repository's own main is behind origin/main: the worktree is removed, the branch stays, the item is
-#     skipped with the reason, and the operator deletes the branch after updating that main. `git branch -d` reads the tip
-#     again after the script's last read, which happens immediately before the call: a tip that moves in between to a commit
-#     that the upstream (or the HEAD) contains is deleted. The ancestry check of gate 6 runs once per gate pass (twice in apply
-#     mode), not at the moment of deletion.
+#   - The branch is deleted by `git branch -d`, so Git itself refuses, at the moment of deletion, a branch that any worktree
+#     has checked out, deletes a symbolic ref itself and never its target, and refuses a tip that the branch's upstream does
+#     not contain (the repository's HEAD, for a branch without upstream). The same audit measured three limits of that:
+#     - A branch name that became a symbolic ref after another worktree took the branch is not protected. `git branch -d`
+#       deleted the alias, the canonical branch that it named stayed, and the HEAD of the other worktree no longer resolved
+#       (`git rev-parse --verify HEAD` there exited 128). This held when the substitution came before the listing after the
+#       removal and when it came immediately before the deletion.
+#     - The upstream, or the HEAD of the repository for a branch without one, decides whether Git refuses; the repository's
+#       main does not. A tip that gate 6 verified in origin/main was refused when that upstream or HEAD did not contain it
+#       (also when main contained it), and was deleted when it did contain it (also when main was behind origin/main). When
+#       the branch stays, the worktree is removed and the item is skipped with the reason.
+#     - `git branch -d` reads the tip again after the script's last read, which happens immediately before the call: a tip
+#       that moves in between to a commit that the upstream (or the HEAD) contains is deleted. A branch configured with itself
+#       as its upstream was deleted when its tip moved in that interval to a new commit that origin/main does not contain: no
+#       ref then contained that commit, and the reflog of the branch was gone. The commit object was still present afterwards
+#       (`git cat-file -t` printed `commit`) and can be found by its SHA; the script runs no garbage collection, and how long
+#       the object survives was not measured.
+#     The ancestry check of gate 6 runs once per gate pass (twice in apply mode), not at the moment of deletion.
 #   - Gate 7 passes an ignored entry that the allowlist names. A modified, staged or untracked entry, and an ignored
 #     entry that the allowlist does not name, block the item. The index flags, `--untracked-files=normal` and
 #     `--ignore-submodules=none` close the ways to hide a change from `git status` that were reproduced; other settings
@@ -118,17 +135,18 @@
 #     verified. A nested repository is found by a `.git` or `objects` entry; a directory with such a name that is no
 #     repository also blocks.
 #   - A partial outcome is possible. When `git worktree remove` has exited 0 and then the branch tip has changed,
-#     another worktree has the branch checked out, or `git branch -d` refuses, the worktree is removed and the
-#     branch stays; if the branch has vanished, the script only reports that. After its `=== [R] PATH` heading line,
-#     such an item prints, in this order: the two lines of the process reading taken just before the removal; the
-#     command line `$ git -C REPO worktree remove PATH` and the line `[exit 0]` followed by Git's output (normally
-#     none); for a `git branch -d` refusal, also the command line `$ git -C REPO branch -d BRANCH` and `[exit N]` with
-#     Git's message; and a SKIP line. The other three cases print nothing between the `[exit 0]`
-#     line and their SKIP line. The script goes on with the next item, lists the item under `=== skipped:` in its last
-#     lines, and exits 0. The directory and Git's registration of the worktree are gone. The test suite reproduces the
-#     `git branch -d` refusal (a tip that is in origin/main while the repository's own main is behind it), the branch
-#     checked out in another worktree, and the failure of each Git command and of the filter of the checks after the
-#     removal; the vanished branch and the tip that changed at the re-check are read from the code.
+#     another worktree has the branch checked out (not when the branch name became a symbolic ref, see above), or
+#     `git branch -d` refuses, the worktree is removed and the branch stays; if the branch has vanished, the script only
+#     reports that. After its `=== [R] PATH` heading line, such an item prints, in this order: the two lines of the process
+#     reading taken just before the removal; the command line `$ git -C REPO worktree remove PATH` and the line `[exit 0]`
+#     followed by Git's output (normally none); for a `git branch -d` refusal, also the command line
+#     `$ git -C REPO branch -d BRANCH` and `[exit N]` with Git's message; and a SKIP line. The other three cases print
+#     nothing between the `[exit 0]` line and their SKIP line. The script goes on with the next item, lists the item under
+#     `=== skipped:` in its last lines, and exits 0. The directory and Git's registration of the worktree are gone. The
+#     test suite reproduces the `git branch -d` refusal (a branch without upstream whose tip is in origin/main while the
+#     repository's HEAD does not contain it), the branch checked out in another worktree, and the failure of each Git
+#     command and of the filter of the checks after the removal; the vanished branch and the tip that changed at the
+#     re-check are read from the code.
 #   - The allowlist matches the paths that `git status --ignored` prints, not the content behind them. Git prints a
 #     wholly ignored directory as one entry, and an allowlisted path covers every file inside it, except a `.git` or an
 #     `objects` entry (gate 7). Such a file is not read, compared or counted as a change, and `git worktree remove` does
