@@ -2,7 +2,8 @@ name: ToolTempest checks
 
 # ADR-0016 (docs/adr/0016-ci-checks-for-the-distributed-file-set.md): the manifest
 # check and the standard-library test suites that qualify what this repository
-# distributes (ADR-0022 adds the suite of the mutable-read scan). Informational:
+# distributes (ADR-0022 adds the suite of the mutable-read scan, ADR-0024 the suite of the
+# evidence tool). Informational:
 # it is not wired into branch protection and no repository setting is changed by
 # this file.
 
@@ -70,3 +71,14 @@ jobs:
           python-version: '3.14'
       - name: tests/distribution
         run: python3 -B -m unittest discover -s tests/distribution -t tests/distribution
+
+  evidence:
+    name: evidence tool tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: tests/evidence
+        run: python3 -B -m unittest discover -s tests/evidence -t tests/evidence

@@ -154,7 +154,10 @@ its single source), the universal rules `docs/tooltempest/universal-rules.md`
 (the second file of the contract root), the manifest validator
 `scripts/check_manifest.py` (a maintainer tool), `scripts/check_mutable_reads.py` (a maintainer tool: the
 static scan of ADR-0022; fixtures in `tests/mutable_reads`), `scripts/worktree_cleanup.sh` (the gated worktree
-cleanup of the universal rules; a maintainer tool, tested in `tests/distribution`), the DocOps checker files and
+cleanup of the universal rules; a maintainer tool, tested in `tests/distribution`), `scripts/evidence.py` (the
+evidence records and the gate over them, ADR-0024: `run` records each command of a repository's `.evidence-checks`,
+`gate` reads the records; with no `.evidence-checks` in the index (`run`) or in the commit tree (`gate`) both print `INERT`, shown by
+`python3 -B -m unittest discover -s tests/evidence -t tests/evidence`), the DocOps checker files and
 the tooling bootstrap files above.
 
 ## Reference documentation (added by ADR-0008)

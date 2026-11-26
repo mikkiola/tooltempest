@@ -19,6 +19,7 @@ scripts/docops_core/gitstate.py
 scripts/docops_core/impact.py
 scripts/docops_core/policy.py
 scripts/docops_core/specparse.py
+scripts/evidence.py
 scripts/tooling.py
 scripts/tooling_core/__init__.py
 scripts/tooling_core/cli.py

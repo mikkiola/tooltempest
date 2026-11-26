@@ -97,6 +97,22 @@ The scan of real hook files is run by hand and is not part of CI. `--allow PATTE
 reasoned finding from the exit code (the suffix matches whole path components); the finding is still printed, with its
 reason.
 
+The evidence tool (`scripts/evidence.py`, ADR-0024) has its own suite:
+
+```bash
+python3 -B -m unittest discover -s tests/evidence -t tests/evidence
+```
+
+It builds throwaway Git repositories (isolated Git environment, no network) and
+runs the tool against them: the records that `run` writes, each reason a record
+is unfit, the verdicts and exit codes of `gate` on a commit and on pre-push
+input, `RED_BEFORE`, the comparison of the list on a push (`LIST=same|changed|new`,
+`LIST_REMOVED`) and the command-line contract (no option creates a record
+without running a command of the list). It neither touches this repository nor
+any consumer. It verifies the behaviour of the tool, not that a list of commands
+tests any requirement and not that a record cannot be forged by someone who can
+write the Git directory. Run it after changes to `scripts/evidence.py`.
+
 The distribution suite qualifies what consumers receive:
 
 ```bash
@@ -115,7 +131,7 @@ runs. It needs a Git checkout with a HEAD commit. Run it after changes to
 composition paths.
 
 CI (`.github/workflows/checks.yml`, ADR-0016) runs `scripts/check_manifest.py`
-and the four suites above as five independent jobs on pull requests to `main`
+and the five suites above as six independent jobs on pull requests to `main`
 and on pushes to `main`. It is not a required check, and a workflow edit
 is validated locally by running its commands (`tests/distribution/test_workflow.py`
 pins them at text level, it is not a YAML validation).
