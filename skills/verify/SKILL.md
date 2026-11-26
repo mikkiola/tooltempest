@@ -37,6 +37,8 @@ Run each selected command and each underlying suite independently. Choose applic
 
 For tests, record executed/pass/fail/skip counts from the runner when available. For an applicable test check, zero tests executed is SKIP, not PASS, even if the runner exits 0. Unexecuted applicable tests are coverage gaps: report partial execution as SKIP with the passed/failed/skipped counts. Missing, ambiguous, or invalid result evidence is SKIP (unverified), never PASS.
 
+If the repository holds `.evidence-checks` and `scripts/evidence.py`, run the checks that the list names only with `python3 scripts/evidence.py run`, and report the literal output of `python3 scripts/evidence.py gate --commit <commit>` for the commit that carries the checked tree (RV-12 of the universal rules). That output is an addition to the Step 3 results and does not replace them; a result that you obtained another way is not a record.
+
 ## Step 2: Verification Order (fix immediately on failure)
 
 ### 2-1. TypeScript Typecheck
