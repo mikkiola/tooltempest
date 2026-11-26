@@ -34,7 +34,7 @@ A verified status rests on records written by a tool, not by an agent.
 
 - A record shows that a command from the list ran on this tree and what it returned. It does not show that the command tests the requirement or that the list is complete: the reviewer judges both (RV-12). It does not show that nobody wrote the files by hand, which the threat model leaves out.
 - The list is a tracked file, so a commit can weaken or remove it. On a push, the gate compares the list with the list at the remote tip, refuses a removal and reports any other change without refusing. The refusal is shown by `python3 -B -m unittest discover -s tests/evidence -t tests/evidence -k list_removed`, so an activation is rolled back by removing the hook line first and the list afterwards.
-- RV-12 has no exemption for a repository that has no `.evidence-checks`: without a green record its status is NOT VERIFIED. Whether such a repository needs an exemption before it adopts the list is not decided here; it is a question for the Owner.
+- Until a repository adds its own `.evidence-checks` list, the reviewer assigns the statuses in that repository under RV-9 and RV-10, as before (RV-12; the Owner's decision of 2026-11-26).
 - Records live in the Git directory of one clone. A record made on one machine is not seen on another.
 - The ignored files of a work tree can change a result and are not seen by the tool.
 
@@ -46,4 +46,4 @@ Revisit when a consumer has activated the list and a status has been assigned fr
 
 ## Source
 
-The Owner's decision O1 in the task prompt of 2026-11-26 (goal G104, first slice) and the accepted plan of the slice (a file of the Owner, outside the repository). This session ran no external AI cross-check.
+The Owner's decision O1 in the task prompt of 2026-11-26 (goal G104, first slice) and the accepted plan of the slice (a file of the Owner, outside the repository). The consequence for a repository that has no list: the Owner's sentence in a later task prompt of the same day. This session ran no external AI cross-check.
