@@ -66,7 +66,9 @@ In that paragraph, `<current>` is the commit the consumer's
   --lock <lock-copy> --source <new-checkout>`, without `--apply` and
   without `--allow-network`, where `<lock-copy>` is a copy of the
   consumer's `.tooltempest.lock`, kept outside the consumer's tree,
-  that differs from it only in `commit`, which is set to `<new>`. It
-  shows no conflict when it exits 0 and plans no file as `refuse`
+  that differs from it only in `commit`, which is set to `<new>`, and
+  in the file hashes that it declares, if any (`sha256`, and the
+  entries of `files`), each set to the SHA-256 of its file at `<new>`.
+  It shows no conflict when it exits 0 and plans no file as `refuse`
   (`CONFLICT_MANAGED_MODIFIED`, `CONFLICT_UNMANAGED` or
   `PATH_UNSAFE`).

@@ -265,8 +265,9 @@ no lock is repinned in this stage.
    peeled; non-commit objects, unknown names and unmerged or non-regular
    SPEC entries are never PASS. Git runs with optional locks disabled,
    `GIT_ALLOW_PROTOCOL=none` (every transport is refused, so a promisor
-   fetch fails; `GIT_NO_LAZY_FETCH=1` is set too but does not stop it) and
-   a timeout; the script disables bytecode caching.
+   fetch fails), `GIT_NO_LAZY_FETCH=1` (whether it alone stops that fetch
+   depends on the Git version) and a timeout; the script disables bytecode
+   caching.
 9. **Status vocabulary and the error contract.** Every per-check status
    is exactly one of PASS, FAIL, SKIP, N/A, as in the approved Stage 0
    contract; no fifth value exists anywhere in the result. The result
@@ -432,6 +433,10 @@ has a regression test that fails on the previous commit and passes now;
 the single-character cases for `<`, `]` and `[` pin characters that were
 already in the set, so they pass on the previous commit by design and are
 verified instead by mutants that drop each character.
+
+No minimum Git version is established. The tested versions, and the lazy-fetch
+behavior of Decision 8 that depends on the version, are in
+`docs/reference/publication-steps.md`, section "Git versions".
 
 Revisit if the Owner amends the deny-list after seeing the consumer cost
 above, if a consumer needs per-track state not expressible in the SPEC
