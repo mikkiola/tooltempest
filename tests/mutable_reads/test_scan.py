@@ -8,12 +8,14 @@ what it recognizes, not that it recognizes every form. `--limits` prints the for
 """
 import ast
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import unittest
 from pathlib import Path
@@ -71,6 +73,24 @@ def scan(*args, cwd=None, env=None):
 
 def ids_of(stdout):
     return {m.group("id") for m in (FINDING.match(line) for line in stdout.splitlines()) if m}
+
+
+def in_standard_library(name):
+    """Whether the top-level module `name` belongs to the standard library. Python 3.10 and newer list those
+    names; on 3.9, which the suites also run on (ADR-0016), the answer comes from where the module is found."""
+    listed = getattr(sys, "stdlib_module_names", None)
+    if listed is not None:
+        return name in listed
+    if name in sys.builtin_module_names:
+        return True
+    spec = importlib.util.find_spec(name)
+    if spec is None or spec.origin is None:
+        return False
+    if spec.origin == "frozen":
+        return True
+    origin = Path(spec.origin).resolve()
+    return (Path(sysconfig.get_path("stdlib")).resolve() in origin.parents
+            and not {"site-packages", "dist-packages"} & set(origin.parts))
 
 
 def git(cwd, *args):
@@ -233,7 +253,16 @@ class ContractTests(unittest.TestCase):
                 names.update(a.name.split(".")[0] for a in node.names)
             elif isinstance(node, ast.ImportFrom) and node.level == 0:
                 names.add(node.module.split(".")[0])
-        self.assertLessEqual(names, set(sys.stdlib_module_names))
+        self.assertEqual(sorted(n for n in names if not in_standard_library(n)), [])
+
+    def test_a_module_outside_the_standard_library_is_not_counted_as_part_of_it(self):
+        tmp = Path(tempfile.mkdtemp(prefix="scan-stdlib-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "scan_not_stdlib.py").write_text("")
+        sys.path.insert(0, str(tmp))
+        self.addCleanup(sys.path.remove, str(tmp))
+        names = ("sys", "json", "scan_not_stdlib", "scan_no_such_module")
+        self.assertEqual([in_standard_library(n) for n in names], [True, True, False, False])
 
     def test_the_script_names_no_git_command_that_can_use_the_network(self):
         tree = ast.parse(SCAN.read_text(encoding="utf-8"))
