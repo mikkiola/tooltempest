@@ -89,7 +89,8 @@ The workflow runs `ubuntu-latest` and pins no Git version, so a later run may pr
 another version.
 
 Other versions are untested. No Git version check exists: `git grep -n -e "--version" -- scripts`
-finds only the version option of `tooling.py`, not a check of Git. Behavior that
+finds the version option of `tooling.py` and, in `scripts/evidence.py`, a call of
+`git --version` whose result is recorded in the environment ID of a record, not checked. Behavior that
 depends on the version is known for lazy fetch only (the docstrings of
 `scripts/tooling_core/objects.py` and `scripts/docops_core/gitstate.py`: on 2.44.0
 `GIT_NO_LAZY_FETCH=1` alone does not stop a fetch, `GIT_ALLOW_PROTOCOL=none` alone
