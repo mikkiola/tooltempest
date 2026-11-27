@@ -17,9 +17,9 @@ A verified status rests on records written by a tool, not by an agent.
 
 1. A repository lists the commands that it requires in a tracked file, `.evidence-checks`. The repository chooses them, so a change of the list shows in a diff.
 2. `scripts/evidence.py run` executes the listed commands and writes one record for each into the Git directory. It is the only way that a record is created. A record binds the exit code and a hash of the output to the Git tree on which the command ran. A record made while the work tree or the tree changed is unfit, and the gate ignores it.
-3. `scripts/evidence.py gate` reports, for the tree of a commit or of each pushed ref, whether every listed command has a fit green record, and whether an earlier tree had a fit red record of the same command.
-4. The reviewer assigns the status from these records and from the existing CI run on the same commit (RV-12). The tool assigns no status.
-5. The tool is inert until a consumer adds a list and a hook line. This decision installs nothing in a consumer.
+3. `scripts/evidence.py gate` reports, for the tree of a commit or of the tip of each pushed ref (a tag destination is skipped and reported), whether every listed command has a fit green record, and whether an earlier tree had a fit red record of the same command.
+4. The reviewer assigns the status from these records and from the existing CI run on the same commit (RV-12). The reviewer reads the records by running the gate itself in a work tree that shares the Git directory; gate output pasted into a report is not a record. The tool assigns no status.
+5. The tool starts no check by itself. A consumer runs `run` and `gate` by hand once it adds a list, and a hook line makes the gate run at commit or push. This decision installs nothing in a consumer.
 
 ## Alternatives & Rationale
 
@@ -46,4 +46,4 @@ Revisit when a consumer has activated the list and a status has been assigned fr
 
 ## Source
 
-The Owner's decision O1 in the task prompt of 2026-11-26 (goal G104, first slice) and the accepted plan of the slice (a file of the Owner, outside the repository). The consequence for a repository that has no list: the Owner's sentence in a later task prompt of the same day. This session ran no external AI cross-check.
+The Owner's decision O1 in the task prompt of 2026-11-26 (goal G104, first slice) and the accepted plan of the slice (a file of the Owner, outside the repository). The consequence for a repository that has no list: the Owner's sentence in a later task prompt of the same day. The Owner agreed on 2026-11-27, in the project thread, that pasted gate output is not a record, that the terms of RV-12 are defined in the rule, and that WR-14 names the RV-12 exception (a message that the repository does not hold: not verified here). This session ran no external AI cross-check.
