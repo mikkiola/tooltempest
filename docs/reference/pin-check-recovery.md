@@ -90,7 +90,8 @@ fetch runs only when the pinned commit is absent from `--source` and both
 `scripts/tooling_core/engine.py`, `fetch_commit` in
 `scripts/tooling_core/objects.py`). When the commit is already in the cache, for
 example through `git fetch origin`, `--apply` writes no ref: after it,
-`git -C <cache> for-each-ref refs/tooltempest` prints nothing. Such a commit is
+`git -C <cache> for-each-ref refs/tooltempest` prints the same lines as before it
+(none, in a cache that held no pin ref). Such a commit is
 protected from pruning only by the other refs and reflog entries that reach it.
 When none reaches it and `git -C <cache> gc --prune=now` runs after
 `git -C <cache> reflog expire --expire=now --all`,
