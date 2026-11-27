@@ -19,8 +19,10 @@ and `tree_after` (the tree that `git write-tree` would give the index), `fit` an
 and the gate ignores it, for one or more of:
 
     DIRTY_BEFORE / DIRTY_AFTER  the work tree differed from the index before / after the command: an unstaged
-                                change or an untracked file that is not ignored (`git diff --name-only`,
-                                `git ls-files --others --exclude-standard`)
+                                change, a submodule checked out at another commit than the index pins or holding
+                                an untracked file (`git diff --name-only --ignore-submodules=none`, so that
+                                `ignore` settings do not hide it), or an untracked file that is not ignored
+                                (`git ls-files --others --exclude-standard`)
     TREE_CHANGED                the index tree after the command is not the one before it
     NO_EXIT                     the command did not start, or a signal ended it
     TRUNCATED                   the output went over MAX_OUTPUT_BYTES (the kept bytes are what the hash covers)
@@ -210,7 +212,7 @@ def _read_list(snapshot: "gitstate.Snapshot", entry: "gitstate.Entry") -> List[L
 def _dirty_paths(repo: "gitstate.Repository") -> List[str]:
     """Paths where the work tree differs from the index: tracked files changed or deleted, and untracked files
     that Git does not ignore."""
-    changed = _git(repo, "diff", "--name-only", "--no-ext-diff", "--no-renames", "-z")
+    changed = _git(repo, "diff", "--name-only", "--no-ext-diff", "--no-renames", "--ignore-submodules=none", "-z")
     untracked = _git(repo, "ls-files", "--others", "--exclude-standard", "-z")
     names = {raw.decode("utf-8", "surrogateescape") for raw in (changed + b"\0" + untracked).split(b"\0") if raw}
     return sorted(names)
@@ -367,6 +369,15 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 # ---------------------------------------------------------------- gate
 
+def _is_timestamp(value: object) -> bool:
+    """Whether `value` has the form that `_now` writes; the gate orders records by it."""
+    try:
+        parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ")  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+    return parsed.strftime("%Y-%m-%dT%H:%M:%S.%fZ") == value  # strptime also accepts unpadded fields
+
+
 def _check_record(path: str, tree: str) -> Tuple[Optional[dict], List[str]]:
     """Validate one record file on `tree`. Returns (the usable fields, []) or (None, the reasons it is ignored)."""
     try:
@@ -378,10 +389,10 @@ def _check_record(path: str, tree: str) -> Tuple[Optional[dict], List[str]]:
     if not isinstance(doc, dict):
         return None, ["BAD_RECORD"]
     argv, unfit = doc.get("argv"), doc.get("unfit")
-    if not (doc.get("schema_version") == SCHEMA_VERSION
+    if not (type(doc.get("schema_version")) is int and doc["schema_version"] == SCHEMA_VERSION
             and isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)
             and isinstance(unfit, list) and all(isinstance(u, str) for u in unfit)
-            and isinstance(doc.get("fit"), bool) and isinstance(doc.get("finished_at"), str)
+            and isinstance(doc.get("fit"), bool) and _is_timestamp(doc.get("finished_at"))
             and isinstance(doc.get("output_sha256"), str) and type(doc.get("output_bytes")) is int):
         return None, ["BAD_RECORD"]
     if doc["fit"] is not True or unfit:

@@ -279,6 +279,34 @@ class UnfitRecordTests(RepoCase):
         repo.run()
         self.assert_unfit(repo, ["DIRTY_BEFORE", "DIRTY_AFTER"])
 
+    def test_a_submodule_at_another_commit_than_the_tree_pins_is_dirty_even_if_git_is_told_to_ignore_it(self):
+        # Regression: `git diff --name-only` honours `ignore = all` of .gitmodules, so the work tree could hold
+        # another submodule commit than the one the recorded tree pins, and the record was fit.
+        repo = self.repo()
+        dep = repo.path("dep")
+        os.mkdir(dep)
+
+        def inner(*args):
+            return subprocess.run(["git", "-C", dep, *args], capture_output=True, env=clean_env(),
+                                  check=True).stdout.decode().strip()
+
+        inner("init", "-q", "-b", "main")
+        inner("config", "commit.gpgsign", "false")
+        for value in ("pinned", "checked out"):
+            with open(os.path.join(dep, "value"), "w") as handle:
+                handle.write(value + "\n")
+            inner("add", "value")
+            inner("commit", "-q", "-m", value)
+            if value == "pinned":
+                pinned = inner("rev-parse", "HEAD")
+        repo.git("update-index", "--add", "--cacheinfo", "160000,%s,dep" % pinned)
+        repo.stage(".gitmodules", '[submodule "dep"]\n\tpath = dep\n\turl = ./dep\n\tignore = all\n')
+        repo.commit_list(GREEN)
+        code, out, _ = repo.run()
+        self.assertEqual(code, 1, out)
+        self.assertIn("NOTE DIRTY_BEFORE: dep", out)
+        self.assert_unfit(repo, ["DIRTY_BEFORE", "DIRTY_AFTER"])
+
     def test_an_ignored_untracked_file_does_not_make_a_record_unfit(self):
         repo = self.repo()
         repo.stage(".gitignore", "ignored.txt\n")
@@ -538,6 +566,17 @@ class GateTests(RepoCase):
     def test_a_record_for_another_command_than_the_list_line_does_not_count(self):
         repo = self.repo()
         repo.clean_run(GREEN)
+        tree = repo.tree("HEAD")
+        # Same tree, same fit record, but it names another command than the list line.
+        repo.rewrite_record(repo.record_files(tree)[0], argv=[sys.executable, "-c", "print('another')"])
+        code, out, _ = repo.gate()
+        self.assertEqual(code, 1, out)
+        self.assertIn("GREEN_NOW=no", out)
+        self.assertIn("runs=0", out)
+
+    def test_a_record_stays_with_the_commit_whose_list_line_it_ran(self):
+        repo = self.repo()
+        repo.clean_run(GREEN)
         repo.commit_list(GREEN + " --extra", message="the list changes")
         code, out, _ = repo.gate()
         self.assertEqual(code, 1, out)
@@ -547,7 +586,8 @@ class GateTests(RepoCase):
 
     def test_a_record_that_was_edited_to_the_wrong_shape_is_ignored(self):
         for change in ({"exit_code": "0"}, {"exit_code": False}, {"exit_code": None}, {"fit": "yes"}, {"argv": []},
-                       {"tree_after": "0" * 40}, {"output_bytes": "3"}, {"schema_version": 2}):
+                       {"tree_after": "0" * 40}, {"output_bytes": "3"}, {"schema_version": 2}, {"schema_version": True},
+                       {"finished_at": "not-a-timestamp"}, {"finished_at": "2026-1-5T1:2:3.000000Z"}):
             with self.subTest(change=change):
                 repo = self.repo()
                 repo.clean_run(GREEN)
