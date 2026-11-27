@@ -84,6 +84,21 @@ cache it exits 0 and prints `verified, the install receipt matches the pinned co
 4. Repeat the blocked commit or push. The state is normal when
    `python3 -B scripts/tt_pin_check.py commit --root .` exits 0.
 
+The ref `refs/tooltempest/pins/<commit>` is written only by that fetch, and the
+fetch runs only when the pinned commit is absent from `--source` and both
+`--apply` and `--allow-network` are given (`_open_source` in
+`scripts/tooling_core/engine.py`, `fetch_commit` in
+`scripts/tooling_core/objects.py`). When the commit is already in the cache, for
+example through `git fetch origin`, `--apply` writes no ref: after it,
+`git -C <cache> for-each-ref refs/tooltempest` prints nothing. Such a commit is
+protected from pruning only by the other refs and reflog entries that reach it.
+When none reaches it and `git -C <cache> gc --prune=now` runs after
+`git -C <cache> reflog expire --expire=now --all`,
+`git -C <cache> cat-file -e <commit>^{commit}` exits 128 and
+`tooling.py verify` reports `PIN_OBJECT_MISSING` and exits 1; step 3 recovers
+it. Observed once at pinned commit `4cbd9f7` in a scratch cache, not reproducible
+from this repository. A default `gc`, with its prune grace period, is not verified.
+
 An empty cache blocks every commit and every non-empty push of every consumer
 that runs the check (fail-closed), until step 3 has run. A push that updates no
 tip has nothing to check and passes.
