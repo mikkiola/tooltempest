@@ -17,8 +17,10 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCAN = REPO_ROOT / "scripts" / "check_mutable_reads.py"
@@ -263,6 +265,22 @@ class ContractTests(unittest.TestCase):
         self.addCleanup(sys.path.remove, str(tmp))
         names = ("sys", "json", "scan_not_stdlib", "scan_no_such_module")
         self.assertEqual([in_standard_library(n) for n in names], [True, True, False, False])
+
+    def test_the_location_rule_of_python_39_rejects_packages_installed_inside_the_standard_library_directory(self):
+        # The rule that 3.9 uses (no sys.stdlib_module_names) is exercised on every version: the helper is run
+        # with that attribute absent and with a module origin under <stdlib>/site-packages, where a package
+        # installed beside the standard library would sit.
+        stdlib = Path(sysconfig.get_path("stdlib")).resolve()
+
+        def origin(*parts):
+            return types.SimpleNamespace(origin=str(stdlib.joinpath(*parts)))
+
+        specs = {"scan_inside": origin("scan_inside.py"),
+                 "scan_installed": origin("site-packages", "scan_installed", "__init__.py"),
+                 "scan_distributed": origin("dist-packages", "scan_distributed.py")}
+        with mock.patch.object(sys, "stdlib_module_names", None, create=True), \
+                mock.patch.object(importlib.util, "find_spec", side_effect=lambda name: specs.get(name)):
+            self.assertEqual([in_standard_library(n) for n in specs], [True, False, False])
 
     def test_the_script_names_no_git_command_that_can_use_the_network(self):
         tree = ast.parse(SCAN.read_text(encoding="utf-8"))
