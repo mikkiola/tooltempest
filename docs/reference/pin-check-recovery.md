@@ -9,7 +9,7 @@
 
 This file adds no rule for an agent. The section "Owner emergency procedure" records
 a decision of the Owner that applies to the Owner only. The rest states what each
-block means and applies WR-2, WR-13 and WR-17 of `docs/tooltempest/universal-rules.md` and the repin
+block means and applies WR-2, WR-13, WR-14 and WR-17 of `docs/tooltempest/universal-rules.md` and the repin
 conditions of `docs/tooltempest/consumer-contract.md`.
 
 ## What the check decides
@@ -49,7 +49,7 @@ installed one: the installed one may be the stale or missing file.
 | `` `tooling.py verify` exited N `` | The installed file set differs from the install receipt or from the pinned objects. The summary lines name the cause. | The printed fix. | Yes, unless the dry run plans `refuse` |
 | `the lock is not usable: <detail>` | The lock in the index or in the pushed tip does not parse. No fix is printed. | Correct the lock edit that this task staged. | Only an edit that this task made. Otherwise no, ask |
 | `.tooltempest.lock is unmerged, or is a symlink or a submodule, in the index` | The index entry of the lock is not a regular merged file. No fix is printed. | Resolve the merge that this task started. | Only a merge that this task started. Otherwise no, ask |
-| `the pushed tips pin different locks` | One push carries refs with different locks; one installed checker cannot match both. | Push the refs one at a time. | Yes |
+| `the pushed tips pin different locks` | One push carries refs with different locks; one installed checker cannot match both. | The Owner pushes the refs one at a time (WR-14). | No: the push is the Owner's (WR-14) |
 | `the input is not a pre-push line` (exit 1), `BLOCKED (internal error)` (exit 2) | A hook wiring problem or an internal failure. No fix is printed. | None. | No, ask |
 
 Shown by: `tests/tooling/test_pin_check.py` (one test per row), and a run on
@@ -81,7 +81,7 @@ cache it exits 0 and prints `verified, the install receipt matches the pinned co
    `test_the_fetch_is_for_the_pin_only_not_for_a_newer_commit`,
    `test_repository_values_that_could_run_code_or_name_other_transports_are_never_fetched`
    and `test_a_fetched_commit_is_still_verified_before_any_byte_is_used`.
-4. Repeat the blocked commit or push. The state is normal when
+4. Repeat the blocked commit. A blocked push is the Owner's to repeat (WR-14). The state is normal when
    `python3 -B scripts/tt_pin_check.py commit --root .` exits 0.
 
 The ref `refs/tooltempest/pins/<commit>` is written only by that fetch, and the

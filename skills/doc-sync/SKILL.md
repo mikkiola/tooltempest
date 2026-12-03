@@ -90,7 +90,10 @@ next section applies.
 A commit check (`--tree index`) or a push check (`--push-stdin`) that finds a
 changed code path, meaning any changed file that is not Markdown, and no impact
 report for that exact change, fails with `IMPACT_REPORT_REQUIRED` (exit 1). The
-message is an instruction to you. Do this, then repeat the commit; the Owner pushes (WR-14):
+message is an instruction to you. Do this, then run the same check again on the
+same change. Make a commit only when the change is not committed yet or a step
+changed a tracked file; a change that is already committed needs no new commit.
+The Owner pushes (WR-14):
 
 1. Assess the effect of the change on the eight categories: `architecture`,
    `interfaces`, `failure_behaviour`, `configuration`, `tests`, `decisions`,
