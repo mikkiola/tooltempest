@@ -36,6 +36,103 @@ def canonical_block(path):
     return sole_markdown_block(path.read_text(encoding="utf-8"), str(path.relative_to(REPO_ROOT)))
 
 
+# The SPEC layout of SP-6, SP-8 and SP-11 of the universal rules, checked at text level only:
+# `docops check` does not evaluate it.
+SPRINT_HEADING = re.compile(r"^### Sprint [0-9]+$")
+RISK_LABEL = re.compile(r"\(risk: (high|low)\)$")
+ACCEPTANCE_HEADER = "| Requirement | Check command | Expected result |"
+ACCEPTANCE_SEPARATOR = "|---|---|---|"
+REQUIREMENT_ROW = re.compile(r"^\| R-[0-9]+ \|[^|]+\|[^|]+\|$")
+
+
+def section(lines, heading):
+    """The lines under the level-2 `heading` up to the next level-1 or level-2 heading, None if absent."""
+    if heading not in lines:
+        return None
+    start = lines.index(heading) + 1
+    end = next((i for i in range(start, len(lines)) if re.match(r"#{1,2} ", lines[i])), len(lines))
+    return lines[start:end]
+
+
+def milestones_layout_defects(lines):
+    """The defects of SP-6 and SP-8 in the lines of a Milestones section; empty when it has none.
+    A `### Sprint N` heading comes before the first checkbox item, and each checkbox line ends
+    with a risk label."""
+    defects = []
+    in_sprint = False
+    items = 0
+    for line in lines:
+        if SPRINT_HEADING.match(line):
+            in_sprint = True
+        elif line.startswith("- ["):
+            items += 1
+            if not in_sprint:
+                defects.append("item before the first Sprint heading: %r" % line)
+            if not RISK_LABEL.search(line):
+                defects.append("item without a risk label: %r" % line)
+    if not in_sprint:
+        defects.append("no Sprint heading")
+    if not items:
+        defects.append("no milestone item")
+    return defects
+
+
+def template_layout_defects(block):
+    """The defects of SP-6, SP-8 and SP-11 in a SPEC template; empty when it has none. Besides the
+    Milestones layout, the `## Acceptance` section opens with the table header and its separator,
+    and the table holds at least one row, each with a requirement ID and three cells."""
+    lines = block.splitlines()
+    milestones = section(lines, "## Milestones")
+    defects = ["no Milestones section"] if milestones is None else milestones_layout_defects(milestones)
+    acceptance = section(lines, "## Acceptance")
+    if acceptance is None:
+        return defects + ["no Acceptance section"]
+    while acceptance and not acceptance[0].strip():
+        acceptance = acceptance[1:]
+    if acceptance[:2] != [ACCEPTANCE_HEADER, ACCEPTANCE_SEPARATOR]:
+        return defects + ["the Acceptance section does not start with the table header"]
+    rows = []  # a table ends at its first line that is not a table line
+    for line in acceptance[2:]:
+        if not line.startswith("|"):
+            break
+        rows.append(line)
+    if not rows:
+        defects.append("no Acceptance row")
+    defects += ["Acceptance row without a requirement ID: %r" % r for r in rows if not REQUIREMENT_ROW.match(r)]
+    return defects
+
+
+def first_sprint_heading_after_the_first_item(lines):
+    heading = next(i for i, l in enumerate(lines) if SPRINT_HEADING.match(l))
+    item = next(i for i in range(heading, len(lines)) if lines[i].startswith("- ["))
+    return lines[:heading] + lines[heading + 1:item + 1] + [lines[heading]] + lines[item + 1:]
+
+
+def requirement_rows_moved_to_the_end(lines):
+    rows = [l for l in lines if REQUIREMENT_ROW.match(l)]
+    return [l for l in lines if not REQUIREMENT_ROW.match(l)] + [""] + rows
+
+
+def first_risk_label_removed(lines):
+    i = next(i for i, l in enumerate(lines) if RISK_LABEL.search(l))
+    return lines[:i] + [RISK_LABEL.sub("", lines[i]).rstrip()] + lines[i + 1:]
+
+
+# (what the mutation does to the template, the mutation, a fragment of the defect it must cause)
+TEMPLATE_MUTATIONS = (
+    ("every Sprint heading removed", lambda ls: [l for l in ls if not SPRINT_HEADING.match(l)],
+     "no Sprint heading"),
+    ("the first Sprint heading moved below the first item", first_sprint_heading_after_the_first_item,
+     "item before the first Sprint heading"),
+    ("every Acceptance row removed", lambda ls: [l for l in ls if not REQUIREMENT_ROW.match(l)],
+     "no Acceptance row"),
+    ("the Acceptance rows moved out of the table", requirement_rows_moved_to_the_end,
+     "no Acceptance row"),
+    ("the risk label of the first item removed", first_risk_label_removed,
+     "item without a risk label"),
+)
+
+
 class SpecSkillLocationTests(unittest.TestCase):
     """The /spec skill is an instruction to a model, so what it makes the model do cannot be
     tested here. These tests pin only the instruction text: the skill must tell the model to
@@ -114,9 +211,48 @@ class SpecFormatTests(DocopsTestCase):
         self.assertIn("## Milestones", template, "the /spec template lost its Milestones section")
         self.assertSpecPasses(template, milestones_total=2)
 
+    def test_the_spec_skill_template_carries_sprints_risk_labels_and_the_acceptance_table(self):
+        """SP-6, SP-8 and SP-11 of the universal rules: a sprint heading before the first item, a
+        risk label on each Milestones checkbox line, and the three-column Acceptance table with a
+        requirement row. The same check must fail on the template with one of them removed or
+        misplaced."""
+        lines = canonical_block(SPEC_SKILL).splitlines()
+        self.assertEqual(template_layout_defects("\n".join(lines)), [])
+        for name, mutate, expected in TEMPLATE_MUTATIONS:
+            with self.subTest(name):
+                mutated = mutate(list(lines))
+                self.assertNotEqual(mutated, lines, "the mutation changed nothing")
+                defects = template_layout_defects("\n".join(mutated))
+                self.assertTrue(any(expected in d for d in defects), "%r" % (defects,))
+
+    def test_the_checker_accepts_sprints_risk_labels_and_the_acceptance_table_and_rejects_forbidden_forms(self):
+        accepted = (
+            "# Probe Specification\n\n## Acceptance\n"
+            "| Requirement | Check command | Expected result |\n|---|---|---|\n"
+            "| R-01 | `python3 -m unittest tests.test_x.test_R_01_does_x` | exit 0, 1 test OK |\n"
+            "| R-02 | Owner judgment of the page | MET, PARTIALLY MET, NOT MET or UNKNOWN |\n\n"
+            "## Milestones\n### Sprint 1\n"
+            "- [ ] M1 write the parser (risk: low)\n  verify: python3 -m unittest\n"
+            "  done-when: the R-01 row passes\n"
+            "- [ ] M2 write the Owner's data file (risk: high)\n### Sprint 2\n"
+            "- [ ] M3 document it (risk: low)\n")
+        self.assertSpecPasses(accepted, milestones_total=3)
+        rejected = {
+            "DENIED_NESTED_LIST": "# Probe\n\n## Milestones\n- [ ] M1 write the parser\n  - risk: low\n",
+            "DENIED_HTML": ("# Probe\n\n## Acceptance\n| Requirement | Check command | Expected result |\n"
+                            "|---|---|---|\n| R-01 | `python3 x.py <path>` | exit 0 |\n\n"
+                            "## Milestones\n- [ ] M1 write it (risk: low)\n"),
+        }
+        for code, content in rejected.items():
+            check = self.check_spec(content)[1]
+            self.assertEqual(check["status"], "FAIL", code)
+            self.assertIn(code, repr(check), code)
+
     def test_the_drift_control_example_passes_the_checker_as_a_spec(self):
         example = canonical_block(DRIFT_CONTROL)
-        self.assertIn("### M1:", example, "the drift-control example lost its milestone heading")
+        self.assertEqual(milestones_layout_defects(example.splitlines()), [],
+                         "the drift-control example does not follow SP-6 and SP-8")
+        self.assertIn("#### M1:", example, "the drift-control example lost its milestone heading")
         self.assertIn("  drift: goal 0.0, constraint 0.0, scope 0.0, combined 0.0", example.splitlines(),
                       "the drift-control example lost its two-space-indented single-key drift: line")
         for axis in ("goal", "constraint", "scope", "combined"):

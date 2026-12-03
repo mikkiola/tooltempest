@@ -13,8 +13,9 @@ Include drift tracking fields per milestone, wherever milestones are
 tracked for the active work:
 
 ```markdown
-### M1: milestone name
-- [ ] description
+### Sprint 1
+#### M1: milestone name
+- [ ] description (risk: low)
   verify: `npm run typecheck && npm run test`
   done-when: 0 type errors, tests pass
   status: in-progress
@@ -23,6 +24,8 @@ tracked for the active work:
 
 This format is compatible with `docops check` (ADR-0013): put each milestone under
 the SPEC's `## Milestones` heading, with its fields indented exactly two spaces.
+The sprint heading and the risk label at the end of the checkbox line follow SP-6
+and SP-8 of `docs/tooltempest/universal-rules.md`.
 
 The components of the `drift:` line:
 

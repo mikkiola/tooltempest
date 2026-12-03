@@ -78,6 +78,7 @@ skill creates or updates only that file.
    - Security considerations
    - Scalability issues
    - Maintenance complexity
+   - Risk class of each milestone (SP-8)
 
 4. **Trade-offs**
    - Time vs quality
@@ -107,15 +108,18 @@ an earlier idle SPEC in a SPEC for active work:
 - [ ] Goal 1
 - [ ] Goal 2
 
+## Owner Decisions
+- OD-1: [the decision, and where it is recorded]
+
 ## Tech Stack
 - ...
 
 ## Detailed Requirements
 ### Functional Requirements
-1. ...
+1. R-01: ...
 
 ### Non-Functional Requirements
-1. ...
+1. R-02: ...
 
 ## UI/UX Specification
 - ...
@@ -129,12 +133,17 @@ an earlier idle SPEC in a SPEC for active work:
 ## Security Considerations
 - ...
 
-## Test Plan
-- ...
+## Acceptance
+| Requirement | Check command | Expected result |
+|---|---|---|
+| R-01 | the command that checks R-01 | exit code 0 and the stated output |
+| R-02 | Owner judgment of the stated condition | MET, PARTIALLY MET, NOT MET or UNKNOWN |
 
 ## Milestones
-- [ ] Phase 1
-- [ ] Phase 2
+### Sprint 1
+- [ ] Phase 1 (risk: low)
+### Sprint 2
+- [ ] Phase 2 (risk: high)
 
 ## Open Questions / Decisions Needed
 - ...
@@ -147,9 +156,25 @@ headings (no brackets, emphasis or code) and flat `- [ ]` milestone checkboxes u
 with no list marker and no blank line between. Use no line indented four or more
 spaces.
 
+Sprints, risk labels and the Acceptance table follow SP-6 to SP-16 of the universal
+rules; this skill adds only the layout that `docops check` accepts:
+
+- Open each sprint with a level-3 heading `Sprint N` inside `## Milestones`.
+  Put the risk label at the end of the checkbox line, as `(risk: high)` or
+  `(risk: low)`. A label on a nested line is a nested list, which the grammar denies.
+- Write the Acceptance table as plain Markdown table lines with one row per
+  requirement ID, under a level-2 heading. The checker reads a table line as
+  plain text. Write no `<name>` placeholder in the SPEC, not even inside backticks
+  or a table cell: the checker denies it as HTML.
+- The external review of SP-9 is the Owner's Codex run.
+
 ### Step 5: Guidance
 
-After writing the specification, tell the user:
+When the design in the specification has had no external review yet, write the
+package of SP-9 after writing the specification, and stop before implementation:
+tell the user where the package is and that implementation starts after the
+verdict of the last external review pass of the design (SP-10). Once the design
+has the verdict of its last pass, tell the user:
 
 > "The specification is complete. Start implementation in a new session with the following command:"
 > ```
