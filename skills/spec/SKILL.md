@@ -79,6 +79,8 @@ skill creates or updates only that file.
    - Scalability issues
    - Maintenance complexity
    - Risk class of each milestone (SP-8)
+   - For shared state, spend, or a write to disk, ask: what happens when two
+     runs start at the same time, and when a run stops in the middle of a write?
 
 4. **Trade-offs**
    - Time vs quality
@@ -168,6 +170,25 @@ rules; this skill adds only the layout that `docops check` accepts:
   or a table cell: the checker denies it as HTML.
 - The external review of SP-9 is the Owner's Codex run.
 
+### Step 4b: Trace the SPEC Before You Call It Written
+
+You wrote the SPEC, so you cannot judge whether it can be built. Before Step 5,
+do this self-trace and fix what it finds in the same SPEC:
+
+1. For each requirement ID, find the data field or file that it changes, the
+   row in `## Acceptance` that checks it, and the one component that builds or
+   computes it. A requirement that changes no field or file says so and why. A
+   requirement without a field, a check, or a builder is a gap: add what is
+   missing, or add the gap to `## Open Questions / Decisions Needed`.
+2. For each Owner decision that you add or change, search the SPEC for the
+   requirement IDs, terms, and components that the decision affects, and edit
+   every line it touches in the same change.
+3. For each requirement that touches shared state, spend, or a write to disk,
+   state what happens when two runs start at the same time and when a run stops
+   in the middle of a write. Take the behavior from the Owner's answer to the
+   Step 2 question. Without an answer, add the question to
+   `## Open Questions / Decisions Needed` instead of choosing a behavior.
+
 ### Step 5: Guidance
 
 When the design in the specification has had no external review yet, write the
@@ -176,7 +197,7 @@ tell the user where the package is and that implementation starts after the
 verdict of the last external review pass of the design (SP-10). Once the design
 has the verdict of its last pass, tell the user:
 
-> "The specification is complete. Start implementation in a new session with the following command:"
+> "The specification is written. Before the first item of each sprint, the session that implements the sprint, not the session that wrote the SPEC, reads the sprint's requirement rows and writes no code. For each row it lists how it will build it (file, field, or function), what it would have to guess, and which other row, decision, or rule it conflicts with. If any guess or conflict entry exists, it reports all of them to the Owner as one list of questions and does not choose an answer; the Owner's answers enter the SPEC through `/spec` before the sprint starts. If no entry exists, the sprint starts. Start implementation in a new session with the following command:"
 > ```
 > Read SPEC.md and start implementation
 > ```
