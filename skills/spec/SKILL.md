@@ -141,11 +141,20 @@ an earlier idle SPEC in a SPEC for active work:
 | R-01 | the command that checks R-01 | exit code 0 and the stated output |
 | R-02 | Owner judgment of the stated condition | MET, PARTIALLY MET, NOT MET or UNKNOWN |
 
+## Sprint Start
+Before the first item of each sprint, a session that did not write this SPEC
+reads the requirement rows that the sprint's items name and writes no code. For
+each row it lists how it will build it (file, field, or function), what it would
+have to guess, and which other row, decision, or rule it conflicts with. It
+reports every guess and conflict to the Owner as one list of questions and does
+not choose an answer; the answers enter this SPEC through /spec before the
+sprint starts. With no guess and no conflict, the sprint starts.
+
 ## Milestones
 ### Sprint 1
-- [ ] Phase 1 (risk: low)
+- [ ] Phase 1: R-01 (risk: low)
 ### Sprint 2
-- [ ] Phase 2 (risk: high)
+- [ ] Phase 2: R-02 (risk: high)
 
 ## Open Questions / Decisions Needed
 - ...
@@ -164,6 +173,10 @@ rules; this skill adds only the layout that `docops check` accepts:
 - Open each sprint with a level-3 heading `Sprint N` inside `## Milestones`.
   Put the risk label at the end of the checkbox line, as `(risk: high)` or
   `(risk: low)`. A label on a nested line is a nested list, which the grammar denies.
+- Name on each item's checkbox line the requirement IDs it builds, before the
+  risk label. Every requirement ID is named by at least one item.
+- Keep the `## Sprint Start` section of the template as it is: it is how the
+  session that implements a sprint learns the check it runs first.
 - Write the Acceptance table as plain Markdown table lines with one row per
   requirement ID, under a level-2 heading. The checker reads a table line as
   plain text. Write no `<name>` placeholder in the SPEC, not even inside backticks
@@ -176,10 +189,11 @@ You wrote the SPEC, so you cannot judge whether it can be built. Before Step 5,
 do this self-trace and fix what it finds in the same SPEC:
 
 1. For each requirement ID, find the data field or file that it changes, the
-   row in `## Acceptance` that checks it, and the one component that builds or
-   computes it. A requirement that changes no field or file says so and why. A
-   requirement without a field, a check, or a builder is a gap: add what is
-   missing, or add the gap to `## Open Questions / Decisions Needed`.
+   row in `## Acceptance` that checks it, the `## Milestones` item that names
+   it, and the one component that builds or computes it. A requirement that
+   changes no field or file says so and why. A requirement without a field, a
+   check, an item, or a builder is a gap: add what is missing, or add the gap
+   to `## Open Questions / Decisions Needed`.
 2. For each Owner decision that you add or change, search the SPEC for the
    requirement IDs, terms, and components that the decision affects, and edit
    every line it touches in the same change.
@@ -197,9 +211,9 @@ tell the user where the package is and that implementation starts after the
 verdict of the last external review pass of the design (SP-10). Once the design
 has the verdict of its last pass, tell the user:
 
-> "The specification is written. Before the first item of each sprint, the session that implements the sprint, not the session that wrote the SPEC, reads the sprint's requirement rows and writes no code. For each row it lists how it will build it (file, field, or function), what it would have to guess, and which other row, decision, or rule it conflicts with. If any guess or conflict entry exists, it reports all of them to the Owner as one list of questions and does not choose an answer; the Owner's answers enter the SPEC through `/spec` before the sprint starts. If no entry exists, the sprint starts. Start implementation in a new session with the following command:"
+> "The specification is written. Before each sprint, the session that implements it runs the check in the SPEC's `## Sprint Start` section and brings you every guess and conflict it finds as one list of questions; your answers enter the SPEC through `/spec` before that sprint starts. Start implementation in a new session with the following command:"
 > ```
-> Read SPEC.md and start implementation
+> Read SPEC.md, run its Sprint Start check, and start implementation
 > ```
 >
 > After implementation is complete, verify with:
