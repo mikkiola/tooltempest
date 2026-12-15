@@ -1,6 +1,6 @@
-# ADR-0025: One Code Checker and One Rule List, Taken from ToolTempest at a Pinned Version
+# ADR-0025: One Code Checker and One Rule List in ToolTempest, Taken from the Published Default Branch
 
-Status: Accepted by the Owner on 2026-12-11. It supersedes one point of ADR-0022 (DR-6): the statement in its section Context & Constraints that this repository, the source of the pin, uses its own `HEAD` as the pin, as far as the code check is concerned. The rest of ADR-0022 stands. This record installs and enables nothing.
+Status: Accepted by the Owner on 2026-12-11. The Owner replaced the decision on which version of the checker judges a push on 2026-12-15, before this record reached the default branch (DR-4: on that day `git ls-remote origin refs/heads/main` printed e7ec34b, the commit of the local `origin/HEAD`, and `git log origin/HEAD -- docs/adr/0025-one-code-checker-and-rule-list-pinned-from-tooltempest.md` exited 0 and printed nothing). The text replaces the explicit SHA of 2026-12-11. For the code check it supersedes two points of ADR-0022 (DR-6): the statement in Context & Constraints that this repository uses its own `HEAD` as the pin, and decision point 5, that a pinned executable runs only after the installed file set matches its install receipt (the launcher and the reader copy have no receipt; see Consequences). The rest of ADR-0022 stands. This record installs and enables nothing.
 
 ## Context & Constraints
 
@@ -10,13 +10,20 @@ Status: Accepted by the Owner on 2026-12-11. It supersedes one point of ADR-0022
 - Reuse check (WR-8): `git grep -il -E 'ruff|flake8|pylint|pyflakes' e7ec34b` prints only `skills/verify/SKILL.md`, an instruction that names a lint command. That search does not show that no other script checks Python code: not verified.
 - Git reads the configuration of a repository after the global one, and the last value takes precedence (`git help config`, section on configuration files).
 - ADR-0016 states a standard-library constraint for the code that its CI tests. The task goal (R-13) has Ruff installed from a package. This record changes no decision of ADR-0016.
-- ADR-0022 states that this repository, the source of the pin, uses its own `HEAD` as the pin. With `HEAD` as the pin of the code check, a commit of a task changes the check that judges that task. The Owner requires on 2026-12-11 that it does not (Source).
+- With the `HEAD` of this repository as the version, a commit of a task changes the check that judges that task. The Owner requires that it does not.
+- The second external review found that an explicit SHA needs a version line, a rule for its publication, and an installed copy of each version, and that a checker copy ran before anything verified it.
 
 ## Decision
 
-The Owner keeps one code checker and one list of rules in ToolTempest. Each repository takes a pinned version. Each repository calls this checker on the Mac and on GitHub. The Owner connects each repository by a separate task.
+The Owner keeps one code checker and one list of rules in ToolTempest.
 
-For the code check, the pinned version is an explicit SHA of a published commit, in this repository too. The `HEAD` of ToolTempest does not set that version. The other requirements of ADR-0022 apply.
+In ToolTempest, the checker that judges a push is the one that the remote default branch already holds: for a push to the default branch, its previous head; for any other push and for a pull request, the current head of the default branch. There is no separate version line, and no run uses a checker that is not yet published, so a task cannot weaken its own check. Each run names the commit that the checker came from.
+
+The Mac judges a push by the same commit that GitHub uses, the current tip of the remote default branch. Before the check, the hook reads that tip from the remote with one read-only call, with no fetch and no change to a local ref. When the tip equals the Mac's local copy of the branch, the check runs; when it differs, the verdict is "not checked" and asks for a fetch; when the remote cannot be reached in a short time, the verdict is "not checked". The call only compares a commit ID and never reads pinned content from the network, so the rule of ADR-0022 that pinned content is read from local verified objects, with no fetch, stands.
+
+The Mac keeps no installed copy of the checker. A small launcher reads the checker from the Git objects of that commit through the verified object reader of ADR-0022 and runs those bytes. Only the launcher, a copy of the reader, the hook, and a Ruff environment of the one required version are installed.
+
+Another repository keeps taking a pinned version through its `.tooltempest.lock`, as ADR-0022 states. This record does not design how it gets the checker; the Owner connects each repository by a separate task.
 
 ## Alternatives & Rationale
 
@@ -24,21 +31,27 @@ For the code check, the pinned version is an explicit SHA of a published commit,
 |---|---|
 | One hook for the whole machine | A repository that sets its own `core.hooksPath` does not run it (see Context & Constraints). One fault of the hook affects every repository on the machine. GitHub still needs a setup in each repository. |
 | A copy of the checker and the rules in each repository | The copies and their versions drift, so one input can get different verdicts in two repositories. |
-| The `HEAD` of this repository as the pin of the code check, as ADR-0022 has it for this repository | A commit of the current task changes the check that judges that task. |
+| The `HEAD` of this repository as the version | A commit of the current task changes the check that judges that task. |
+| The Mac reads the default branch as last fetched | A Mac that has not fetched judges a push by an older checker than GitHub does, so one input gets different verdicts, which the goal (R-04) does not accept. |
+| An explicit SHA of a published commit as the version, with an installed copy of each version | Needs a version line, a rule for its publication, and a copy for each version; the review found divergent verdicts on the Mac and on GitHub, and a copy that ran before its bytes were verified. |
 
 ## Consequences
 
-- A change of the checker or of the rule list reaches a repository only when that repository takes the new pinned version. Two repositories can therefore run different lists at the same time.
-- The task goal makes the update of the pinned version, the installation, and the enabling separate steps of a connection.
-- The Mac and the GitHub runner need Ruff in addition to the pinned files.
-- In this repository, a changed checker takes effect only after it is published and a later published commit pins it.
+- The first publication has no previous checker, so the push that publishes it is not checked.
+- The tip can change between the call and the push, and then the Mac and GitHub judge one push with different checkers. No retry or lock closes this window.
+- A published checker takes effect on the Mac after the fetch that the tip check requires. Its self-test ran in the GitHub run that published it; nothing tests it on the Mac at that moment.
+- A push from the Mac needs one answer from the remote within a short time. A remote that cannot be reached gives "not checked".
+- The launcher and the reader copy run with no install receipt (the departure from ADR-0022 point 5 named in the Status). The install step compares them with the published text, and the checker compares them with the blobs of its own commit at each run.
+- A rule list weakened together with its own tests passes those tests. Only the Owner's review of the diff stops it.
+- Another repository keeps its update, install, and enable steps as separate steps of its connection.
+- The Mac and the GitHub runner need Ruff in addition to the files of the repository.
 
 ## Confirmation & Revisit
 
-Not verified: nothing is implemented. The task goal states the experiments that check the first slice in ToolTempest. No connection of a second repository has been observed.
+Not verified: nothing is implemented. On 2026-12-15 a toy checker that held a dataclass and string annotations ran from bytes that the real object reader had read from a Git commit, and its self-test passed with the real Ruff on two Python versions; the real checker, the real launcher, and a Ruff environment on a GitHub runner are not written or run. The same day the read-only call, run with the environment of the real reader and the transports `https`, `ssh` and `file`, returned the remote tip in under one second and changed no local ref; ssh with credentials and a credential helper that opens a window were not tried. The evidence is a file of the Owner's machine outside the repository.
 
-Revisit when a repository cannot use the pinned checker, when one input and one pinned version give different verdicts on the Mac and on GitHub, or when the Owner drops the check after the trial.
+Revisit when a repository cannot use this checker, when one input gives different verdicts on the Mac and on GitHub because the tip changed between the call and the push, or when the Owner drops the check after the trial.
 
 ## Source
 
-The Owner's answer of 2026-12-11 in the project thread to this decision, stated in Russian (a message that the repository does not hold: not verified here). The analysis of the task and its two passes of an external AI cross-check by Codex: the first pass compared this decision with the two rejected options. The reports are files of the Owner outside the repository. The point on the pin of this repository: the Owner's answer of 2026-12-11 in the Claude Code session that amended the SPEC after the first external review of the design.
+The Owner's answers of 2026-12-11 in the project thread (messages that the repository does not hold: not verified here), the Owner's message of 2026-12-15 that amended the SPEC after the second external review of the design (choices a and b), and the Owner's answer of the same day on the same verdict on the Mac and on GitHub (the tip check). Two passes of an external AI cross-check reviewed the design: the first compared this decision with the rejected options, the second found the faults of the explicit SHA. The reports are files of the Owner outside the repository.
