@@ -4,7 +4,7 @@ Status: Accepted by the Owner on 2026-12-11. The Owner replaced the decision on 
 
 ## Context & Constraints
 
-- The task goal `docs/goals/tooltempest-goal-code-check-v1.0.1.md` asks that obviously broken Python code does not leave the Owner's Mac for GitHub, whoever wrote it. The goal names Ruff as the program that runs the check. This record does not decide the program or its rules.
+- The task goal `docs/goals/tooltempest-goal-code-check-v1.0.2.md` asks that obviously broken Python code does not leave the Owner's Mac for GitHub, whoever wrote it. The goal names Ruff as the program that runs the check. This record does not decide the program or its rules.
 - The first slice covers ToolTempest only. The Owner can connect other repositories later, so the place of the checker and of its rules affects each of them.
 - A repository already receives ToolTempest files at the commit that its `.tooltempest.lock` names (header of `docs/tooltempest/universal-rules.md`).
 - Reuse check (WR-8): `git grep -il -E 'ruff|flake8|pylint|pyflakes' e7ec34b` prints only `skills/verify/SKILL.md`, an instruction that names a lint command. That search does not show that no other script checks Python code: not verified.

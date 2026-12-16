@@ -1,10 +1,10 @@
 # ToolTempest: task goal, code check without AI
 
-**Version:** 1.0.1
-**Status:** The Owner approved the Russian text on 2026-12-11. Approval confirms the requirements of this task. It does not mean that anything is implemented.
-**Date:** 2026-12-11
-**Russian source of the approved text:** Claude Doc `6ede035c-53bc-4ac3-baf4-87b68ba265bd`, revision 14. SHA-256 of the exported Markdown: `7e22cb5b46f9fad3f47ff12e761730550e6487f22032a148d4359a9a3843d07c`.
-**Translation:** This English text is a translation. An external review checked the translation of version 1.0.0. The translation of version 1.0.1 has not had an external review. The Russian text also holds a table that maps the Owner's questions to the requirements. This file omits that table.
+**Version:** 1.0.2
+**Status:** The Owner approved the Russian text of version 1.0.1 on 2026-12-11. Version 1.0.2 adds one exception to R-04 and one to R-07, which the Owner approved on 2026-12-16. Approval confirms the requirements of this task. It does not mean that anything is implemented.
+**Date:** 2026-12-16
+**Russian source of the approved text:** Claude Doc `6ede035c-53bc-4ac3-baf4-87b68ba265bd`, revision 15, which adds the two exceptions to the text of revision 14 (version 1.0.1). SHA-256 of the exported Markdown of revision 14: `7e22cb5b46f9fad3f47ff12e761730550e6487f22032a148d4359a9a3843d07c`. No SHA-256 of revision 15 has been computed.
+**Translation:** This English text is a translation. An external review checked the translation of version 1.0.0. The translation of version 1.0.1 has not had an external review, and the translation of the two sentences that version 1.0.2 adds has not had one either. The Russian text also holds a table that maps the Owner's questions to the requirements. This file omits that table.
 **Serves goals of the registry:** none. The Owner has not linked a goal.
 
 ## Goal
@@ -24,10 +24,10 @@ Ruff, a program without AI, runs the check. An experiment that can fail confirms
 | R-01 | Only obvious breakage blocks: code that does not parse, an unknown name, and similar. The exact rule list is recorded after the trial run. Style does not block. | Each blocking rule has a broken example, and that example is blocked. A clean example and an example with only a style finding pass. The rule list and the Ruff version are recorded. |
 | R-02 | The check covers each pushed commit of each pushed branch: the Python files that the commit adds or changes, as they are in the commit, not on disk. | Breakage in an intermediate commit, or in a second branch of the same push, stops the push. Edits on disk do not change the result. |
 | R-03 | While the check on the Mac is on, a broken change stops the push. | A push with a planted error is rejected with a named reason, and the receiver does not change. |
-| R-04 | GitHub checks each push to any branch and each pull request. The same commits give the same verdict, and breakage shows as a red check. | On a test branch, the clean case is green and the broken case is red. The test branch is pushed with the Owner's permission. |
+| R-04 | GitHub checks each push to any branch and each pull request. The same commits give the same verdict, and breakage shows as a red check. Accepted exception: when the checker on the default branch changes during a push, or one push updates the default branch and another branch, the Mac and GitHub can give different verdicts once. | On a test branch, the clean case is green and the broken case is red. The test branch is pushed with the Owner's permission. |
 | R-05 | When there is something to check (a commit adds or changes a Python file), "did not start" means "not passed", and zero checked files means failure. | No Ruff, a Ruff failure, or a file that drops out of the selection: the push does not pass. |
 | R-06 | A comment in the code does not disable a blocking rule. A local configuration file does not disable it either. | Two separate experiments, one with the comment and one with the configuration: both are blocked. |
-| R-07 | A push that adds and changes no Python file passes as before. | A push of notes only, or a push that deletes the last Python file, passes. A deletion together with breakage in another file is stopped. |
+| R-07 | A push that adds and changes no Python file passes as before. Exception: when the Mac cannot get the current checker from GitHub (no answer, or the local copy is behind), such a push also stops as "not checked". | A push of notes only, or a push that deletes the last Python file, passes. A deletion together with breakage in another file is stopped. |
 | R-08 | The switch acts only on the Mac, with one action, and only the Owner uses it. A rule forbids agents to use it. GitHub keeps checking. This is a prohibition and visibility, not a lock. | The Owner turns the check off and on with one action. The prohibition is written in the rules. With the check off, broken code goes out, and GitHub is red. |
 | R-09 | The check shows Claude its breakage at the end of its answer and at `/verify`. Claude fixes its own breakage and asks after three failures. Claude says "done" only after a successful repeated check. It does not fix other or old code. | Three outcomes: Claude fixed and checked again; three failures and a question; no check result and no "done". An old broken example stays untouched. |
 | R-10 | `/verify` no longer tells the agent to run automatic repair (`--fix`) for any check. The instruction to fix your own errors by hand stays. | The instruction text holds no `--fix`. |
