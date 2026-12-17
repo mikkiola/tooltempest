@@ -130,6 +130,21 @@ installed `docops.py` and `tooling.py` run and the installed manifest check
 runs. It needs a Git checkout with a HEAD commit. Run it after changes to
 composition paths.
 
+The code check (`scripts/codecheck.py`, `scripts/codecheck_launch.py`) has its own suite. It needs
+Ruff 0.17.7 in a directory of Ruff environments (`<dir>/0.17.7/bin/ruff`) that the variable
+`CODECHECK_RUFF_ENVS` names; without it the suite fails and does not skip:
+
+```bash
+CODECHECK_RUFF_ENVS=DIR python3 -B -m unittest discover -s tests/codecheck -t tests/codecheck
+```
+
+It builds throwaway Git repositories (isolated Git environment, no hooks, no network) and runs the checker and
+the launcher against them: the verdicts PASS, BLOCKED and NOT CHECKED, the selection of commits and files for a
+push and a pull request, suppression comments and local Ruff config, the reader hash and the installed-file
+hashes, and the command-line contract. It neither touches this repository nor any consumer. It verifies the
+behaviour of the check, not that the rule list finds every defect. Run it after changes to
+`scripts/codecheck.py` or `scripts/codecheck_launch.py`. The suite is not a CI job yet.
+
 CI (`.github/workflows/checks.yml`, ADR-0016) runs `scripts/check_manifest.py`
 and the five suites above as six independent jobs on pull requests to `main`
 and on pushes to `main`. It is not a required check, and a workflow edit

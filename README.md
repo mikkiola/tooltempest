@@ -318,6 +318,32 @@ consumer. This restates "Usage today" above as a linear sequence; for
      it's informational. Read the printed line for which command to run
      next (e.g. `scripts/tooling.py materialize`).
 
+## Code check
+
+The code check blocks a push of Python code that Python rejects at parse time or that fails when it runs. It
+uses [Ruff](https://github.com/astral-sh/ruff) 0.17.7 (MIT license) with a fixed list of blocking rules and no
+AI. The check is mandatory in a repository where it is installed: a push that fails it does not go out, and a
+push that the check cannot judge (the result is `NOT CHECKED`) does not go out either.
+
+Source: `scripts/codecheck.py` (the checker) and `scripts/codecheck_launch.py` (the launcher). The launcher
+runs the checker from the commit of the remote default branch, never from the work tree or the pushed
+commits, so a push cannot weaken its own check. `SPEC.md` holds the design.
+
+Commands, run in the main checkout after it holds the published head of the default branch:
+
+```bash
+python3 scripts/codecheck_launch.py install      # builds the Ruff environment, runs the self-test, installs the hook
+git config codecheck.enabled false               # turns the check off for all worktrees of the repository
+git config codecheck.enabled true                # turns it on again
+.git/codecheck/run trial                         # counts confirmed findings, false blocks and NOT CHECKED runs
+python3 scripts/codecheck.py tree                # checks every tracked Python file of HEAD with the work-tree checker
+```
+
+The check reads the Git objects of the pushed commits, not the work tree. Each run prints a run ID and appends
+one line to `.git/codecheck/runs.jsonl`. With the check off the hook prints `CODE CHECK IS OFF`. The install
+step stops, and writes nothing, when `core.hooksPath` is set or a `pre-push` hook that it did not install
+exists.
+
 ## Scope
 
 This repository holds the four mechanism files described in
