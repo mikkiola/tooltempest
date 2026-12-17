@@ -167,7 +167,7 @@ def run_ruff(ruff, content, filename, cwd):
         raise NotChecked("Ruff exited %d on %s: %s" % (done.returncode, filename,
                                                        detail[-1] if detail else "no diagnostic"))
     try:
-        items = json.loads(done.stdout.decode("utf-8") or "[]")
+        items = json.loads(done.stdout.decode("utf-8"))   # an empty output is not "no findings"
         if not isinstance(items, list):
             raise ValueError("not a list")
         found = []
@@ -245,7 +245,7 @@ def select_commits(reader, repo, request):
                 if environment == "github":
                     raise NotChecked("the checkout does not hold the previous head %s of %s" % (before, ref))
                 raise NotChecked("the clone does not hold the previous head %s of %s; "
-                                 "run `git fetch origin` and push again" % (before, ref))
+                                 "run `git fetch origin %s` and push again" % (before, ref, ref))
             exclude.append(before)
         if entry.get("is_default"):
             if before in ZERO_OID:

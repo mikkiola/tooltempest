@@ -172,7 +172,7 @@ def check_is_off(common):
     """The switch, read only from the config file of the Git common directory, before any other step."""
     done = subprocess.run(["git", "config", "--file", os.path.join(common, "config"), "--get",
                            "codecheck.enabled"], capture_output=True, env=_plain_env())
-    return done.returncode == 0 and done.stdout.decode("utf-8", "replace").strip() == "false"
+    return done.returncode == 0 and done.stdout.decode("utf-8", "replace").rstrip("\n") == "false"
 
 
 def new_run_id():
@@ -195,12 +195,18 @@ def append_run(common, run_id, verdict, files, seconds, out):
         out.write("warning: the run record was not written: %s\n" % exc)
 
 
-def tip_call(reader, repo):
-    """One anonymous `git ls-remote --symref origin HEAD`. Returns (branch name, object id) of the remote."""
+def tip_call(reader, repo, destination="origin"):
+    """One anonymous `git ls-remote --symref <destination> HEAD`. Returns (branch name, object id).
+
+    The destination is the URL that Git gives the hook (the push URL when `remote.origin.pushurl` is set), so
+    the call confirms the repository that the push goes to, not another one that `origin` fetches from.
+    """
+    if not destination or destination.startswith("-"):
+        raise Unavailable("the push destination %r cannot be used for the tip call" % destination)
     env = reader.git_env({"GIT_ALLOW_PROTOCOL": "https:ssh:file", "GIT_SSH_COMMAND": "ssh -o BatchMode=yes"})
     try:
         done = reader.run_git(["-c", "core.askPass=", "-c", "credential.helper=", "ls-remote", "--symref",
-                               "origin", "HEAD"], cwd=repo, env=env, timeout=TIP_TIMEOUT)
+                               destination, "HEAD"], cwd=repo, env=env, timeout=TIP_TIMEOUT)
     except (reader.GitFailure, reader.GitMissing) as exc:
         raise Unavailable("the tip call did not answer: %s" % exc)
     name = oid = None
@@ -237,9 +243,9 @@ def local_default(reader, repo):
         raise Unavailable("a Git command did not finish: %s" % exc)
 
 
-def confirm_tip(reader, repo):
+def confirm_tip(reader, repo, destination="origin"):
     """The tip call and the comparison with the local copy. Returns the confirmed default head commit."""
-    name, oid = tip_call(reader, repo)
+    name, oid = tip_call(reader, repo, destination)
     local_name, local_oid = local_default(reader, repo)
     if name != local_name:
         raise Unavailable("fetch the default branch first: the remote default branch is %s, the local copy "
@@ -285,7 +291,10 @@ def cmd_pre_push(args, out, stdin):
         pushed = parse_push_lines(stdin.read(), reader)
         for entry in pushed:
             out.write("CODE CHECK checked %s %s\n" % (entry["ref"], entry["after"]))
-        default_name, tip = confirm_tip(reader, common)
+        if len(args.remote) < 2:
+            raise Unavailable("the hook got no push URL from Git, so the tip call cannot name its destination")
+        destination = args.remote[1]
+        default_name, tip = confirm_tip(reader, common, destination)
         groups = {}
         for entry in pushed:
             is_default = entry["ref"] == "refs/heads/" + default_name
@@ -301,7 +310,7 @@ def cmd_pre_push(args, out, stdin):
         for chosen, entries in groups.items():
             if not commit_held(reader, common, chosen):
                 raise Unavailable("the clone does not hold commit %s that holds the checker; "
-                                  "run `git fetch origin` and push again" % chosen)
+                                  "run `git fetch origin refs/heads/%s` and push again" % (chosen, default_name))
             request = {"kind": "push", "refs": entries, "default_head": tip, "environment": "mac",
                        "run_id": run_id, "ruff_envs": os.path.join(common, "codecheck", "ruff")}
             result = run_checker(common, chosen, request, out)
@@ -320,7 +329,7 @@ def cmd_pre_push(args, out, stdin):
     append_run(common, run_id, verdict, files, seconds, out)
     out.write("CODE CHECK %s: run %s, %d file(s), %.2f s%s\n"
               % (verdict, run_id, files, seconds, "; " + "; ".join(reasons) if reasons else ""))
-    return 0 if verdict == "PASS" else 1
+    return EXIT[verdict]
 
 
 def _atomic_write(path, data, mode):

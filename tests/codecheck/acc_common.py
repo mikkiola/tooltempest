@@ -52,7 +52,8 @@ def push_line(local, ref, remote=ZERO):
 def run_hook(mac, lines, extra_env=None, url=None):
     """Run the installed pre-push hook by hand, with the standard input that Git would give it."""
     hook = os.path.join(mac.common, "hooks", "pre-push")
-    proc = mac.run([hook, "origin", url or mac.remote], check=False, input_bytes="".join(lines).encode(),
+    url = url or mac.git("remote", "get-url", "--push", "origin")   # what Git passes to the hook
+    proc = mac.run([hook, "origin", url], check=False, input_bytes="".join(lines).encode(),
                    extra_env=extra_env)
     return proc.returncode, (proc.stdout + proc.stderr).decode("utf-8", "replace")
 

@@ -181,8 +181,6 @@ def r04_before():
         t.expect("A pushes X", code == 0, out)
         b_dir = os.path.join(a.tmp, "b")
         a.run(["git", "clone", "-q", "--no-local", "--single-branch", a.remote, b_dir], cwd=a.tmp)
-        # B tracks X but has not fetched it. A pure single-branch clone would never get T1 from `git fetch origin`.
-        a.run(["git", "-C", b_dir, "remote", "set-branches", "--add", "origin", "x"])
         held_a = a.run(["git", "cat-file", "-e", t1], check=False).returncode
         held_b = a.run(["git", "-C", b_dir, "cat-file", "-e", t1], check=False).returncode
         t.expect("A holds T1 and B does not", (held_a, held_b) == (0, 1), (held_a, held_b))
@@ -212,7 +210,12 @@ def r04_before():
                  proc.returncode != 0 and "NOT CHECKED" in out and t1 in out and "git fetch origin" in out, out)
         t.expect("the remote ref did not move", a.remote_ref("refs/heads/x") == t1)
         t.expect("no local ref changed", ref_state(b)[0] == before[0])
+        t.expect("the text prints the exact fetch for the ref", "git fetch origin refs/heads/x" in out, out)
         b.run(["git", "fetch", "-q", "origin"], cwd=b_dir)
+        held_plain = b.run(["git", "cat-file", "-e", t1], check=False, cwd=b_dir).returncode
+        t.expect("in a single-branch clone a plain `git fetch origin` does not bring the old tip (known limit)",
+                 held_plain == 1, held_plain)
+        b.run(["git", "fetch", "-q", "origin", "refs/heads/x"], cwd=b_dir)
         proc = b.run(["git", "push", "--force", "origin", "mine:x"], check=False, cwd=b_dir)
         t.expect("after `git fetch origin` the push gets the same verdict as from A",
                  proc.returncode == 0 and b"CODE CHECK PASS" in proc.stderr + proc.stdout,

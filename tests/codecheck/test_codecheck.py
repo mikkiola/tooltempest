@@ -185,6 +185,28 @@ class PushTests(CodecheckTestCase):
             result, _ = self.check(ruff_envs=envs)
         self.assertVerdict(result, "NOT CHECKED", "0.0.1")
 
+    def test_ruff_that_exits_zero_with_no_output_is_not_checked(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as envs:
+            bindir = os.path.join(envs, checker.RUFF_VERSION, "bin")
+            os.makedirs(bindir)
+            fake = os.path.join(bindir, "ruff")
+            with open(fake, "w") as handle:
+                handle.write("#!/bin/sh\n[ \"$1\" = --version ] && { echo 'ruff %s'; exit 0; }\ncat >/dev/null\nexit 0\n"
+                             % checker.RUFF_VERSION)
+            os.chmod(fake, 0o755)
+            self.repo.commit_files({"a.py": BAD})
+            result, out = self.check(ruff_envs=envs)
+        self.assertVerdict(result, "NOT CHECKED", "not readable")
+        self.assertNotIn("PASS", result["verdict"])
+
+    def test_missing_previous_head_hint_names_the_exact_ref(self):
+        self.repo.commit_files({"a.py": GOOD})
+        missing = "1" * 40
+        entry = self.repo.push("refs/heads/feat", missing, self.repo.git("rev-parse", "HEAD"))
+        result, _ = self.repo.run_checker(refs=[entry], default_head=self.repo.p0)
+        self.assertIn("git fetch origin refs/heads/feat", result["reason"])
+
     def test_non_utf8_content_is_not_checked(self):
         self.repo.commit_files({"a.py": b"x = '\xe9'\n"})
         result, _ = self.check()

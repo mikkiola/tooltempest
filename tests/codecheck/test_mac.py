@@ -182,6 +182,51 @@ class HookTests(MacCase):
         code, out = self.mac.push("origin", "x")
         self.assertNotEqual(0, code, out)
 
+    def test_a_value_with_spaces_does_not_turn_it_off(self):
+        self.mac.commit({"a.py": BAD})
+        for value in (" false ", "false ", " false"):
+            self.mac.git("config", "codecheck.enabled", value)
+            code, out = self.mac.push("origin", "x")
+            self.assertNotEqual(0, code, repr(value))
+            self.assertNotIn("CODE CHECK IS OFF", out, repr(value))
+
+    def hook(self, lines):
+        hook = os.path.join(self.mac.common, "hooks", "pre-push")
+        url = self.mac.git("remote", "get-url", "--push", "origin")
+        proc = self.mac.run([hook, "origin", url], check=False, input_bytes="".join(lines).encode())
+        return proc.returncode, (proc.stdout + proc.stderr).decode("utf-8", "replace")
+
+    def test_exit_codes_are_1_for_blocked_and_2_for_not_checked(self):
+        sha = self.mac.commit({"a.py": BAD})
+        code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)])
+        self.assertEqual(1, code, out)
+        envs = os.path.join(self.mac.common, "codecheck", "ruff")
+        os.rename(envs, envs + ".away")
+        try:
+            code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)])
+        finally:
+            os.rename(envs + ".away", envs)
+        self.assertEqual(2, code, out)
+
+    def test_a_hook_call_without_a_push_url_is_not_checked(self):
+        sha = self.mac.commit({"a.py": GOOD})
+        hook = os.path.join(self.mac.common, "hooks", "pre-push")
+        proc = self.mac.run([hook, "origin"], check=False,
+                            input_bytes=("refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)).encode())
+        self.assertEqual(2, proc.returncode, proc.stderr)
+        self.assertIn(b"NOT CHECKED", proc.stdout + proc.stderr)
+
+    def test_a_push_url_that_names_another_repository_is_not_checked(self):
+        dest = os.path.join(self.mac.tmp, "dest.git")
+        self.mac.run(["git", "init", "-q", "--bare", "-b", "main", dest])
+        self.mac.git("config", "remote.origin.pushurl", dest)
+        self.mac.commit({"a.py": GOOD})
+        code, out = self.mac.push("origin", "x")
+        self.assertNotEqual(0, code, out)
+        self.assertIn("NOT CHECKED", out)
+        proc = self.mac.run(["git", "--git-dir", dest, "rev-parse", "-q", "--verify", "refs/heads/x"], check=False)
+        self.assertNotEqual(0, proc.returncode)
+
     def test_other_values_do_not_turn_it_off(self):
         self.mac.commit({"a.py": BAD})
         for value in ("no", "off", "0", "False"):
