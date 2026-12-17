@@ -237,16 +237,19 @@ def select_commits(reader, repo, request):
         ref, before, after = entry.get("ref"), entry.get("before"), entry.get("after")
         if not _is_oid(reader, before) or not _is_oid(reader, after):
             raise NotChecked("push line of %s has an invalid object name" % ref)
-        if after in ZERO_OID:
-            continue  # a deleted ref adds no commit
         exclude = []
+        # One rule for every ref, a deleted one included: a previous head that the clone lacks is NOT CHECKED
+        # (SPEC "Selection"). A deletion whose previous head the clone holds adds no commit and passes (R-07).
         if before not in ZERO_OID:
             if not _held(reader, repo, before):
                 if environment == "github":
                     raise NotChecked("the checkout does not hold the previous head %s of %s" % (before, ref))
                 raise NotChecked("the clone does not hold the previous head %s of %s; "
-                                 "run `git fetch origin %s` and push again" % (before, ref, ref))
+                                 "run `git fetch %s %s` and push again"
+                                 % (before, ref, request.get("fetch_from") or "origin", ref))
             exclude.append(before)
+        if after in ZERO_OID:
+            continue  # a deleted ref adds no commit
         if entry.get("is_default"):
             if before in ZERO_OID:
                 raise NotChecked("%s is new on the default branch, so no previous head limits the range" % ref)

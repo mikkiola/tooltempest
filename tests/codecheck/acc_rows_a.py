@@ -206,11 +206,11 @@ def r04_before():
         before = ref_state(b)
         proc = b.run(["git", "push", "--force", "origin", "mine:x"], check=False, cwd=b_dir)
         out = (proc.stdout + proc.stderr).decode()
-        t.expect("the same push from B ends NOT CHECKED with the object name and `git fetch origin`",
-                 proc.returncode != 0 and "NOT CHECKED" in out and t1 in out and "git fetch origin" in out, out)
+        t.expect("the same push from B ends NOT CHECKED with the object name and the fetch",
+                 proc.returncode != 0 and "NOT CHECKED" in out and t1 in out and "git fetch " in out, out)
         t.expect("the remote ref did not move", a.remote_ref("refs/heads/x") == t1)
         t.expect("no local ref changed", ref_state(b)[0] == before[0])
-        t.expect("the text prints the exact fetch for the ref", "git fetch origin refs/heads/x" in out, out)
+        t.expect("the text prints the exact fetch for the ref", "git fetch %s refs/heads/x" % a.remote in out, out)
         b.run(["git", "fetch", "-q", "origin"], cwd=b_dir)
         held_plain = b.run(["git", "cat-file", "-e", t1], check=False, cwd=b_dir).returncode
         t.expect("in a single-branch clone a plain `git fetch origin` does not bring the old tip (known limit)",

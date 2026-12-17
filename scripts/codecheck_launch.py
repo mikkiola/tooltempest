@@ -15,7 +15,9 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import secrets
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -144,7 +146,7 @@ HOOK_MARKER = "# codecheck: managed pre-push hook"
 HOOK_TEXT = (
     "#!/bin/sh\n" + HOOK_MARKER + "\n"
     'd="$(dirname "$0")/.."\n'
-    'if [ "$(git config --file "$d/config" --get codecheck.enabled 2>/dev/null)" = "false" ]; then\n'
+    'if [ "$(git config --file "$d/config" --null --get codecheck.enabled 2>/dev/null | tr \'\\0\' @)" = "false@" ]; then\n'
     '  echo "CODE CHECK IS OFF"\n'
     "  exit 0\n"
     "fi\n"
@@ -170,9 +172,9 @@ def common_dir(cwd=None):
 
 def check_is_off(common):
     """The switch, read only from the config file of the Git common directory, before any other step."""
-    done = subprocess.run(["git", "config", "--file", os.path.join(common, "config"), "--get",
+    done = subprocess.run(["git", "config", "--file", os.path.join(common, "config"), "--null", "--get",
                            "codecheck.enabled"], capture_output=True, env=_plain_env())
-    return done.returncode == 0 and done.stdout.decode("utf-8", "replace").rstrip("\n") == "false"
+    return done.returncode == 0 and done.stdout == b"false\0"   # the exact value, a newline in it included
 
 
 def new_run_id():
@@ -195,20 +197,42 @@ def append_run(common, run_id, verdict, files, seconds, out):
         out.write("warning: the run record was not written: %s\n" % exc)
 
 
-def tip_call(reader, repo, destination="origin"):
+def _scp_like(url):
+    colon, slash = url.find(":"), url.find("/")
+    return colon > 0 and (slash == -1 or colon < slash)
+
+
+def resolve_destination(url):
+    """The destination as an address that works from any directory: a relative local path is resolved from
+    the directory in which the hook runs (where Git resolved it), not from the Git directory."""
+    if not url or "://" in url or url.startswith("-") or os.path.isabs(url) or _scp_like(url):
+        return url
+    return os.path.abspath(os.path.join(os.getcwd(), url))
+
+
+def redact(text):
+    """Remove the credentials of an http(s) address from a text that is printed or logged."""
+    return re.sub(r"(https?://)[^/\s]*@", r"\1***@", text)
+
+
+def tip_call(reader, destination):
     """One anonymous `git ls-remote --symref <destination> HEAD`. Returns (branch name, object id).
 
     The destination is the URL that Git gives the hook (the push URL when `remote.origin.pushurl` is set), so
     the call confirms the repository that the push goes to, not another one that `origin` fetches from.
     """
     if not destination or destination.startswith("-"):
-        raise Unavailable("the push destination %r cannot be used for the tip call" % destination)
-    env = reader.git_env({"GIT_ALLOW_PROTOCOL": "https:ssh:file", "GIT_SSH_COMMAND": "ssh -o BatchMode=yes"})
+        raise Unavailable("the push destination %r cannot be used for the tip call" % redact(destination))
+    # The call runs outside any repository and without user and system Git config: the address that Git gives
+    # the hook is already the final one, and a rewrite rule (`url.*.insteadOf`) must not change it again.
+    env = reader.git_env({"GIT_ALLOW_PROTOCOL": "https:ssh:file", "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
+                          "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
     try:
-        done = reader.run_git(["-c", "core.askPass=", "-c", "credential.helper=", "ls-remote", "--symref",
-                               destination, "HEAD"], cwd=repo, env=env, timeout=TIP_TIMEOUT)
+        with tempfile.TemporaryDirectory(prefix="codecheck-tip-") as neutral:
+            done = reader.run_git(["-c", "core.askPass=", "-c", "credential.helper=", "ls-remote", "--symref",
+                                   destination, "HEAD"], cwd=neutral, env=env, timeout=TIP_TIMEOUT)
     except (reader.GitFailure, reader.GitMissing) as exc:
-        raise Unavailable("the tip call did not answer: %s" % exc)
+        raise Unavailable("the tip call did not answer: %s" % redact(str(exc)))
     name = oid = None
     for line in done.stdout.decode("utf-8", "replace").splitlines():
         if line.startswith("ref: ") and line.endswith("\tHEAD"):
@@ -243,9 +267,9 @@ def local_default(reader, repo):
         raise Unavailable("a Git command did not finish: %s" % exc)
 
 
-def confirm_tip(reader, repo, destination="origin"):
+def confirm_tip(reader, repo, destination):
     """The tip call and the comparison with the local copy. Returns the confirmed default head commit."""
-    name, oid = tip_call(reader, repo, destination)
+    name, oid = tip_call(reader, destination)
     local_name, local_oid = local_default(reader, repo)
     if name != local_name:
         raise Unavailable("fetch the default branch first: the remote default branch is %s, the local copy "
@@ -293,7 +317,8 @@ def cmd_pre_push(args, out, stdin):
             out.write("CODE CHECK checked %s %s\n" % (entry["ref"], entry["after"]))
         if len(args.remote) < 2:
             raise Unavailable("the hook got no push URL from Git, so the tip call cannot name its destination")
-        destination = args.remote[1]
+        destination = resolve_destination(args.remote[1])
+        fetch_from = shlex.quote(redact(destination))
         default_name, tip = confirm_tip(reader, common, destination)
         groups = {}
         for entry in pushed:
@@ -310,9 +335,10 @@ def cmd_pre_push(args, out, stdin):
         for chosen, entries in groups.items():
             if not commit_held(reader, common, chosen):
                 raise Unavailable("the clone does not hold commit %s that holds the checker; "
-                                  "run `git fetch origin refs/heads/%s` and push again" % (chosen, default_name))
+                                  "run `git fetch %s refs/heads/%s` and push again"
+                                  % (chosen, fetch_from, default_name))
             request = {"kind": "push", "refs": entries, "default_head": tip, "environment": "mac",
-                       "run_id": run_id, "ruff_envs": os.path.join(common, "codecheck", "ruff")}
+                       "fetch_from": fetch_from, "run_id": run_id, "ruff_envs": os.path.join(common, "codecheck", "ruff")}
             result = run_checker(common, chosen, request, out)
             verdicts.append(result["verdict"])
             files += result["files"]

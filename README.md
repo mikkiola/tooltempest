@@ -344,6 +344,12 @@ one line to `.git/codecheck/runs.jsonl`. With the check off the hook prints `COD
 step stops, and writes nothing, when `core.hooksPath` is set or a `pre-push` hook that it did not install
 exists.
 
+Before a push the hook asks the push address (the one that Git gives the hook) for the head of its default
+branch, with one anonymous read-only call. That call ignores your user and system Git configuration, so
+`http.proxy`, a custom CA file or a `url.*.insteadOf` rule do not apply to it. Where the address cannot be reached
+without them, the result is `NOT CHECKED`, never `PASS`. Git older than 2.32 does not support this isolation and
+still reads the user configuration.
+
 ## Scope
 
 This repository holds the four mechanism files described in

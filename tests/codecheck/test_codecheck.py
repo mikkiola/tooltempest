@@ -207,6 +207,40 @@ class PushTests(CodecheckTestCase):
         result, _ = self.repo.run_checker(refs=[entry], default_head=self.repo.p0)
         self.assertIn("git fetch origin refs/heads/feat", result["reason"])
 
+    def test_the_fetch_advice_names_the_given_source(self):
+        self.repo.commit_files({"a.py": GOOD})
+        entry = self.repo.push("refs/heads/feat", "1" * 40, self.repo.git("rev-parse", "HEAD"))
+        result, _ = self.repo.run_checker(refs=[entry], default_head=self.repo.p0, fetch_from="/some/dest.git")
+        self.assertIn("git fetch /some/dest.git refs/heads/feat", result["reason"])
+
+    def test_deleting_a_ref_whose_previous_head_the_clone_lacks_is_not_checked(self):
+        # SPEC "Selection": a previous head that the clone lacks is NOT CHECKED for every ref, a deleted one included.
+        entry = self.repo.push("refs/heads/feat", "1" * 40, "0" * 40)
+        result, _ = self.repo.run_checker(refs=[entry], default_head=self.repo.p0)
+        self.assertEqual("NOT CHECKED", result["verdict"])
+        self.assertIn("git fetch origin refs/heads/feat", result["reason"])
+
+    def test_deleting_a_ref_whose_previous_head_the_clone_holds_passes(self):
+        # R-07: a deletion adds no commit.
+        entry = self.repo.push("refs/heads/feat", self.repo.p0, "0" * 40)
+        result, _ = self.repo.run_checker(refs=[entry], default_head=self.repo.p0)
+        self.assertEqual("PASS", result["verdict"])
+
+    def test_redact_removes_the_userinfo_of_an_http_address(self):
+        from helpers import launcher
+        for url, secret in (("https://user:s3cretpass@h/x.git", "s3cretpass"),
+                            ("https://user:pa@ssword@h/x.git", "ssword"),
+                            ("https://tokenvalue123@h/x.git", "tokenvalue123")):
+            self.assertNotIn(secret, launcher.redact(url))
+            self.assertIn("@h/x.git", launcher.redact(url))
+
+    def test_resolve_destination_keeps_urls_and_makes_relative_paths_absolute(self):
+        from helpers import launcher
+        self.assertEqual("", launcher.resolve_destination(""))
+        for kept in ("https://h/x.git", "git@h:x.git", "/abs/x.git", "-oBad"):
+            self.assertEqual(kept, launcher.resolve_destination(kept))
+        self.assertEqual(os.path.abspath("../y.git"), launcher.resolve_destination("../y.git"))
+
     def test_non_utf8_content_is_not_checked(self):
         self.repo.commit_files({"a.py": b"x = '\xe9'\n"})
         result, _ = self.check()
