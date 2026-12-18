@@ -39,7 +39,9 @@ For tests, record executed/pass/fail/skip counts from the runner when available.
 
 If the repository holds `.evidence-checks` and `scripts/evidence.py`, run the checks that the list names only with `python3 scripts/evidence.py run`, and report the literal output of `python3 scripts/evidence.py gate --commit <commit>` for the commit that carries the checked tree (RV-12 of the universal rules). That output is an addition to the Step 3 results and does not replace them; a result that you obtained another way is not a record. `gate --commit` can check that tree only after the commit exists; before the commit, use only `run`.
 
-## Step 2: Verification Order (fix immediately on failure)
+## Step 2: Verification Order (fix on failure, after one observation)
+
+Before any fix, state the suspected cause as a guess and make one observation that tells it apart from the other likely causes: the actual output, the actual input file, the actual path or value. Fix only after that observation. A retry without a new observation counts toward the 3-attempt limit.
 
 ### 2-1. TypeScript Typecheck
 ```bash
@@ -56,7 +58,19 @@ npx biome check .
 # Python
 ruff check .
 ```
-On failure: try `--fix` auto-fix → manual fix → re-run.
+On failure: fix by hand → re-run. Do not run an auto-fixer.
+
+#### Python code check (when `codecheck/run` exists in the Git common directory)
+
+```bash
+common="$(git rev-parse --path-format=absolute --git-common-dir)"
+if [ -f "$common/codecheck/run" ]; then
+  python3 "$common/codecheck/run" changed; echo "changed exit: $?"
+fi
+# the project holds its own Ruff configuration when this prints a line
+git ls-files | grep -E '(^|/)\.?ruff\.toml$'; git ls-files -z -- '*pyproject.toml' | xargs -0 grep -lE '^[[:space:]]*\[tool\.ruff(\]|\.)' 2>/dev/null
+```
+Report the exit code of `changed`: 0 and 4 are PASS, 1 and 3 are FAIL, 2, a missing `codecheck/run`, or a first output line `CODE CHECK IS OFF` are SKIP. A project holds its own Ruff configuration when a tracked `ruff.toml` or `.ruff.toml` exists, or a tracked `pyproject.toml` has a `[tool.ruff]` section (the last command above prints such a file). When `codecheck/run` exists and the project holds no Ruff configuration of its own, this step replaces the `ruff check .` line; otherwise `ruff check .` stays. On exit 1, fix only the `BLOCKED` lines by hand, never an `ASK THE OWNER` line. On exit 3, ask the Owner; do not fix the line and do not rewrite commits.
 
 ### 2-3. Tests
 ```bash
@@ -134,7 +148,7 @@ State the verified scope and all coverage gaps/exclusions. Do not claim full pro
 | Category | Priority | Fix Method |
 |----------|----------|------------|
 | TYPE | High | Extract file:line from output → Read the file → fix the type |
-| LINT | Medium | `--fix` auto-fix first → manual fix |
+| LINT | Medium | Fix by hand, line by line |
 | TEST | High | Analyze failing tests → fix the code (modifying tests is a last resort) |
 | BUILD | High | Analyze build logs → check import/export issues first |
 
