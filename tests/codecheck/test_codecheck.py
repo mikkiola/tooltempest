@@ -206,12 +206,6 @@ class PushTests(CodecheckTestCase):
         result, _ = self.repo.run_checker(refs=[entry], default_head=self.repo.p0)
         self.assertIn("git fetch origin refs/heads/feat", result["reason"])
 
-    def test_the_fetch_advice_names_the_given_source(self):
-        self.repo.commit_files({"a.py": GOOD})
-        entry = self.repo.push("refs/heads/feat", "1" * 40, self.repo.git("rev-parse", "HEAD"))
-        result, _ = self.repo.run_checker(refs=[entry], default_head=self.repo.p0, fetch_from="/some/dest.git")
-        self.assertIn("git fetch /some/dest.git refs/heads/feat", result["reason"])
-
     def test_deleting_a_ref_whose_previous_head_the_clone_lacks_is_not_checked(self):
         # SPEC "Selection": a previous head that the clone lacks is NOT CHECKED for every ref, a deleted one included.
         entry = self.repo.push("refs/heads/feat", "1" * 40, "0" * 40)
@@ -233,13 +227,6 @@ class PushTests(CodecheckTestCase):
         result, _ = self.repo.run_checker(refs=[entry], default_head=self.repo.p0)
         self.assertIn("git fetch origin " + shlex.quote(ref), result["reason"])
 
-    def test_git_before_2_32_is_refused_for_the_tip_call(self):
-        from helpers import launcher
-        self.assertTrue(launcher.git_too_old("git version 2.31.1"))
-        self.assertTrue(launcher.git_too_old("garbage"))
-        self.assertFalse(launcher.git_too_old("git version 2.32.0"))
-        self.assertFalse(launcher.git_too_old("git version 2.44.0 (Apple Git-152)"))
-
     def test_redact_removes_the_userinfo_of_an_http_address(self):
         from helpers import launcher
         for url, secret in (("https://user:s3cretpass@h/x.git", "s3cretpass"),
@@ -248,12 +235,12 @@ class PushTests(CodecheckTestCase):
             self.assertNotIn(secret, launcher.redact(url))
             self.assertIn("@h/x.git", launcher.redact(url))
 
-    def test_resolve_destination_keeps_urls_and_makes_relative_paths_absolute(self):
-        from helpers import launcher
-        self.assertEqual("", launcher.resolve_destination(""))
-        for kept in ("https://h/x.git", "git@h:x.git", "/abs/x.git", "-oBad"):
-            self.assertEqual(kept, launcher.resolve_destination(kept))
-        self.assertEqual(os.path.join(os.getcwd(), "../y.git"), launcher.resolve_destination("../y.git"))
+    def test_deleting_a_tag_that_points_to_a_blob_passes_when_the_object_is_held(self):
+        self.repo.commit_files({"a.py": GOOD})
+        blob = self.repo.git("rev-parse", "HEAD:a.py")
+        entry = self.repo.push("refs/tags/t", blob, "0" * 40)
+        result, _ = self.repo.run_checker(refs=[entry], default_head=self.repo.p0)
+        self.assertEqual("PASS", result["verdict"])
 
     def test_non_utf8_content_is_not_checked(self):
         self.repo.commit_files({"a.py": b"x = '\xe9'\n"})

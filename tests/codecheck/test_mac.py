@@ -218,39 +218,37 @@ class HookTests(MacCase):
             self.mac.run(["git", "init", "-q", "--bare", "-b", "main", dest])
         return dest
 
-    def test_a_rewrite_rule_is_not_applied_a_second_time_to_the_push_url(self):
-        # Git gives the hook the URL it chose; `ls-remote` must not map that URL through `insteadOf` again.
-        dest = self.new_bare("dest.git")
-        self.mac.git("config", "url.%s.insteadOf" % self.mac.remote, dest)
-        sha = self.mac.commit({"a.py": GOOD})
-        code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)], url=dest)
-        self.assertEqual(2, code, out)
-        self.assertIn("no branch name", out)   # it asked the empty `dest`, not the repository that the rule names
-
-    def test_the_rewrite_rule_stays_off_when_the_temporary_directory_is_inside_the_checkout(self):
-        # Git looks for a repository upwards from its directory: a temporary directory inside the checkout
-        # must not make the tip call read the local config.
-        dest = self.new_bare("dest.git")
-        self.mac.git("config", "url.%s.insteadOf" % self.mac.remote, dest)
-        inside = os.path.join(self.mac.work, "tmpd")
-        os.makedirs(inside)
-        sha = self.mac.commit({"README": "notes\n"})
-        code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)], url=dest,
-                              extra_env={"TMPDIR": inside})
-        self.assertEqual(2, code, out)
-        self.assertIn("no branch name", out)
-
-    def test_a_relative_push_url_keeps_its_components_when_it_passes_a_symlink(self):
-        # `link/../x.git` means the parent of the link target, not the parent of the link.
-        deep = os.path.join(self.mac.tmp, "deep")
-        os.makedirs(os.path.join(deep, "d"))
-        self.mac.run(["git", "clone", "-q", "--bare", self.mac.remote, os.path.join(deep, "x.git")])
-        os.symlink(os.path.join(deep, "d"), os.path.join(self.mac.work, "lnk"))
+    def test_a_rewrite_rule_on_origin_is_applied_once_by_git(self):
+        # origin is read through `url.*.insteadOf`; Git gives the hook the rewritten address, the launcher
+        # compares it with `git remote get-url origin` and never interprets it.
+        mirror = os.path.join(self.mac.tmp, "mirror")
+        os.makedirs(mirror)
+        self.mac.run(["git", "clone", "-q", "--bare", self.mac.remote, os.path.join(mirror, "r.git")])
+        self.mac.git("config", "url.%s/.insteadOf" % mirror, "mirror:")
+        self.mac.git("remote", "set-url", "origin", "mirror:r.git")
+        self.mac.git("fetch", "-q", "origin")
+        self.mac.git("remote", "set-head", "origin", "main")
         self.mac.commit({"README": "notes\n"})
-        sha = self.mac.git("rev-parse", "HEAD")
-        code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)], url="lnk/../x.git")
+        code, out = self.mac.push("origin", "x")
         self.assertEqual(0, code, out)
         self.assertIn("CODE CHECK PASS", out)
+
+    def test_a_relative_origin_url_is_checked(self):
+        self.mac.git("remote", "set-url", "origin", os.path.relpath(self.mac.remote, self.mac.work))
+        self.mac.commit({"README": "notes\n"})
+        code, out = self.mac.push("origin", "x")
+        self.assertEqual(0, code, out)
+        self.assertIn("CODE CHECK PASS", out)
+
+    def test_a_push_to_another_remote_is_not_checked(self):
+        other = self.new_bare("other.git")
+        self.mac.git("remote", "add", "other", other)
+        self.mac.commit({"README": "notes\n"})
+        code, out = self.mac.push("other", "x")
+        self.assertNotEqual(0, code, out)
+        self.assertIn("NOT CHECKED", out)
+        proc = self.mac.run(["git", "--git-dir", other, "rev-parse", "-q", "--verify", "refs/heads/x"], check=False)
+        self.assertNotEqual(0, proc.returncode)
 
     def test_a_switch_value_with_a_trailing_newline_does_not_turn_it_off(self):
         self.mac.commit({"a.py": BAD})
@@ -258,20 +256,6 @@ class HookTests(MacCase):
         code, out = self.mac.push("origin", "x")
         self.assertNotEqual(0, code, out)
         self.assertNotIn("CODE CHECK IS OFF", out)
-
-    def test_a_relative_push_url_is_resolved_from_the_directory_of_the_hook_call(self):
-        self.mac.git("config", "remote.origin.pushurl", os.path.relpath(self.mac.remote, self.mac.work))
-        self.mac.commit({"README": "notes\n"})
-        code, out = self.mac.push("origin", "x")
-        self.assertEqual(0, code, out)
-        self.assertIn("CODE CHECK PASS", out)
-
-    def test_the_fetch_advice_names_the_repository_of_the_push_not_origin(self):
-        dest = self.new_bare("dest.git", clone=True)
-        sha = self.mac.commit({"README": "notes\n"})
-        code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "1" * 40)], url=dest)
-        self.assertEqual(2, code, out)
-        self.assertIn("git fetch %s refs/heads/x" % dest, out)
 
     def test_a_password_in_the_push_url_is_not_printed(self):
         sha = self.mac.commit({"README": "notes\n"})

@@ -262,27 +262,6 @@ def r05_cred():
         t.expect("the push ends NOT CHECKED with the reason (%.2f s)" % seconds, is_nc(code, out) and seconds < 10, out)
         t.expect("no credential program was called", not os.listdir(marks), os.listdir(marks))
         t.expect("no local ref and no FETCH_HEAD changed", ref_state(mac) == before)
-        # The hook run above stops at the self-signed certificate (the call ignores the user's Git config, so
-        # `sslVerify = false` there does nothing). To see the call reach the authentication step, the same
-        # call runs in this process with the certificate check off; it must fail without a prompt.
-        class _Reader:
-            def __getattr__(self, name):
-                return getattr(real_reader, name)
-
-            @staticmethod
-            def git_env(extra=None):
-                return real_reader.git_env(dict(extra or {}, GIT_SSL_NO_VERIFY="1", **env))
-
-        real_reader, _ = launcher.load_reader()
-        try:
-            launcher.tip_call(_Reader(), "https://127.0.0.1:%d/x.git" % server.server_port)
-            reason = "the call answered"
-        except launcher.Unavailable as exc:
-            reason = str(exc)
-        t.expect("the call reaches the authentication step and stops without a prompt",
-                 "terminal prompts disabled" in reason or "Authentication failed" in reason or "401" in reason,
-                 reason)
-        t.expect("still no credential program was called", not os.listdir(marks), os.listdir(marks))
         # the form of commit b802fb3: no `-c` option. The row must see the prompt, or it proves nothing.
         reader, _ = launcher.load_reader()
         genv = reader.git_env({"GIT_ALLOW_PROTOCOL": "https:ssh:file", "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",

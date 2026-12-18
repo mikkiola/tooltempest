@@ -202,8 +202,9 @@ def _is_oid(reader, value):
     return isinstance(value, str) and reader.is_oid(value)
 
 
-def _held(reader, repo, oid):
-    done = _git(reader, repo, ["cat-file", "-e", oid + "^{commit}"], ok=(0, 1, 128))
+def _held(reader, repo, oid, commit=True):
+    """Whether the clone holds the object; for a range it must be a commit, for a deletion any object."""
+    done = _git(reader, repo, ["cat-file", "-e", oid + ("^{commit}" if commit else "")], ok=(0, 1, 128))
     return done.returncode == 0
 
 
@@ -242,12 +243,12 @@ def select_commits(reader, repo, request):
         # One rule for every ref, a deleted one included: a previous head that the clone lacks is NOT CHECKED
         # (SPEC "Selection"). A deletion whose previous head the clone holds adds no commit and passes (R-07).
         if before not in ZERO_OID:
-            if not _held(reader, repo, before):
+            if not _held(reader, repo, before, commit=after not in ZERO_OID):
                 if environment == "github":
                     raise NotChecked("the checkout does not hold the previous head %s of %s" % (before, ref))
                 raise NotChecked("the clone does not hold the previous head %s of %s; "
-                                 "run `git fetch %s %s` and push again"
-                                 % (before, ref, request.get("fetch_from") or "origin", shlex.quote(ref)))
+                                 "run `git fetch origin %s` and push again"
+                                 % (before, ref, shlex.quote(ref)))
             exclude.append(before)
         if after in ZERO_OID:
             continue  # a deleted ref adds no commit
