@@ -5,12 +5,9 @@ import contextlib
 import hashlib
 import os
 import shutil
-import ssl
 import subprocess
 import sys
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acc_common import (BAD, GOOD, Tally, check, checker, installed_mac,  # noqa: E402
@@ -127,7 +124,7 @@ def r05():
         notes = mac.commit({"notes.txt": "n\n"}, "notes")
         with replaced(os.path.join(mac.common, "codecheck", "ruff")):
             code, out = run_hook(mac, [push_line(notes, "refs/heads/x", sha)])
-        t.expect("a notes-only push with a matching tip call goes out without Ruff", code == 0, out)
+        t.expect("a notes-only push goes out without Ruff", code == 0, out)
         # C that holds no checker: the default head is a commit without scripts/codecheck.py
         mac.git("checkout", "-q", "main")
         mac.git("rm", "-q", "scripts/codecheck.py")
@@ -142,57 +139,19 @@ def r05():
     return t.ok
 
 
-@check("R-05", "tip")
-def r05_tip():
+@check("R-05", "local")
+def r05_local():
     t, mac = Tally(), installed_mac()
     try:
         sha = new_branch_commit(mac, {"a.py": GOOD})
         line = [push_line(sha, "refs/heads/x")]
-        land_on_remote(mac)
+        land_on_remote(mac)          # the remote default branch is ahead of the local copy
         before = ref_state(mac)
-        started = time.monotonic()
         code, out = run_hook(mac, line)
-        print("  info: the hook with the tip call against a local remote took %.2f s" % (time.monotonic() - started))
-        t.expect("a second commit on the remote default branch: NOT CHECKED with `fetch the default branch first`",
-                 is_nc(code, out) and "fetch the default branch first" in out, out)
-        t.expect("no object of C is read (no checker line) and no local ref or FETCH_HEAD changes",
-                 "checker commit" not in out and ref_state(mac) == before)
-        mac.git("fetch", "-q", "origin")
-        code, out = run_hook(mac, line)
-        t.expect("after the fetch the same push goes out", code == 0, out)
-        for label, same_commit in (("a new default branch at a new commit", False), ("one at the same commit", True)):
-            clone = other_clone(mac, "o-" + str(same_commit))
-            if not same_commit:
-                mac.run(["git", "-C", clone, "commit", "-q", "--allow-empty", "-m", "t"])
-            mac.run(["git", "-C", clone, "push", "-q", "origin", "HEAD:refs/heads/trunk"])
-            mac.run(["git", "--git-dir", mac.remote, "symbolic-ref", "HEAD", "refs/heads/trunk"])
-            code, out = run_hook(mac, line)
-            t.expect("%s: NOT CHECKED with the fetch text and `git remote set-head origin -a`" % label,
-                     is_nc(code, out) and "fetch the default branch first" in out
-                     and "git remote set-head origin -a" in out, out)
-            mac.git("fetch", "-q", "origin")
-            code, out = run_hook(mac, line)
-            t.expect("%s: after `git fetch origin` alone it still ends NOT CHECKED" % label, is_nc(code, out), out)
-            mac.git("remote", "set-head", "origin", "-a")
-            code, out = run_hook(mac, line)
-            t.expect("%s: after `git remote set-head origin -a` it goes out" % label, code == 0, out)
-            mac.run(["git", "--git-dir", mac.remote, "symbolic-ref", "HEAD", "refs/heads/main"])
-            mac.git("remote", "set-head", "origin", "main")
-            mac.run(["git", "--git-dir", mac.remote, "update-ref", "-d", "refs/heads/trunk"])
-            mac.git("remote", "prune", "origin")
-        remote_main = mac.remote_ref("refs/heads/main")
-        mac.run(["git", "--git-dir", mac.remote, "update-ref", "--no-deref", "HEAD", remote_main])
-        code, out = run_hook(mac, line)
-        t.expect("a remote HEAD with no `ref:` line ends NOT CHECKED with the reason",
-                 is_nc(code, out) and "no branch name" in out, out)
-        mac.run(["git", "--git-dir", mac.remote, "symbolic-ref", "HEAD", "refs/heads/main"])
-        mac.run(["git", "--git-dir", mac.remote, "update-ref", "refs/heads/x/HEAD", remote_main])
-        code, out = run_hook(mac, line)
-        t.expect("a remote branch named x/HEAD does not change the verdict", code == 0, out)
-        mac.git("remote", "set-url", "origin", os.path.join(mac.tmp, "gone.git"))
-        code, out = run_hook(mac, line)
-        t.expect("a remote whose path is gone ends NOT CHECKED with the reason", is_nc(code, out), out)
-        mac.git("remote", "set-url", "origin", mac.remote)
+        t.expect("a newer remote default head is not asked for: the push is judged by the local copy",
+                 code == 0 and "CODE CHECK PASS" in out, out)
+        t.expect("no local ref and no FETCH_HEAD changes", ref_state(mac) == before)
+        # an ssh stand-in that would hang if the hook ever called the remote
         fake = os.path.join(mac.tmp, "fakebin")
         os.makedirs(fake)
         with open(os.path.join(fake, "ssh"), "w") as handle:
@@ -203,87 +162,19 @@ def r05_tip():
         started = time.monotonic()
         code, out = run_hook(mac, line, extra_env=env)
         seconds = time.monotonic() - started
-        t.expect("a remote that does not answer within 10 seconds ends NOT CHECKED (waited %.1f s)" % seconds,
-                 is_nc(code, out) and 9 < seconds < 20, out)
-        mac.git("config", "codecheck.enabled", "false")
-        started = time.monotonic()
-        code, out = run_hook(mac, line, extra_env=env)
-        t.expect("with the check off no call is made (%.2f s)" % (time.monotonic() - started),
-                 code == 0 and "CODE CHECK IS OFF" in out and time.monotonic() - started < 5, out)
+        t.expect("a remote that does not answer is never called (%.2f s)" % seconds,
+                 code == 0 and seconds < 5, out)
+        mac.git("remote", "set-url", "origin", mac.remote)
+        mac.git("remote", "set-head", "origin", "-d")
+        code, out = run_hook(mac, line)
+        t.expect("an unknown local default branch ends NOT CHECKED naming `git remote set-head origin -a`",
+                 is_nc(code, out) and "git remote set-head origin -a" in out, out)
+        mac.git("remote", "set-head", "origin", "-a")
+        code, out = run_hook(mac, line)
+        t.expect("after `git remote set-head origin -a` the push goes out", code == 0, out)
+        code, out = run_hook(mac, [])
+        t.expect("an empty list of pushed refs ends NOT CHECKED", is_nc(code, out), out)
     finally:
-        mac.cleanup()
-    return t.ok
-
-
-class _Unauthorized(BaseHTTPRequestHandler):
-    def _deny(self):
-        self.send_response(401)
-        self.send_header("WWW-Authenticate", 'Basic realm="x"')
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
-    do_GET = do_POST = _deny
-
-    def log_message(self, *args):
-        pass
-
-
-@check("R-05", "cred")
-def r05_cred():
-    t, mac = Tally(), installed_mac()
-    server = None
-    try:
-        cert, key = os.path.join(mac.tmp, "c.pem"), os.path.join(mac.tmp, "k.pem")
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert,
-                        "-days", "1", "-subj", "/CN=127.0.0.1"], check=True, capture_output=True)
-        server = HTTPServer(("127.0.0.1", 0), _Unauthorized)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(cert, key)
-        server.socket = context.wrap_socket(server.socket, server_side=True)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        marks = os.path.join(mac.tmp, "marks")
-        os.makedirs(marks)
-        for name in ("helper", "askpass", "sshaskpass"):
-            path = os.path.join(mac.tmp, name + ".sh")
-            with open(path, "w") as handle:
-                handle.write("#!/bin/sh\necho called >> %s/%s\necho x\n" % (marks, name))
-            os.chmod(path, 0o755)
-        with open(os.path.join(mac.home, ".gitconfig"), "w") as handle:
-            handle.write("[credential]\n\thelper = %s\n[core]\n\taskPass = %s\n[http]\n\tsslVerify = false\n"
-                         % (os.path.join(mac.tmp, "helper.sh"), os.path.join(mac.tmp, "askpass.sh")))
-        env = {"SSH_ASKPASS": os.path.join(mac.tmp, "sshaskpass.sh")}
-        mac.git("remote", "set-url", "origin", "https://127.0.0.1:%d/x.git" % server.server_port)
-        sha = new_branch_commit(mac, {"a.py": GOOD})
-        line = [push_line(sha, "refs/heads/x")]
-        before = ref_state(mac)
-        started = time.monotonic()
-        code, out = run_hook(mac, line, extra_env=env)
-        seconds = time.monotonic() - started
-        t.expect("the push ends NOT CHECKED with the reason (%.2f s)" % seconds, is_nc(code, out) and seconds < 10, out)
-        t.expect("no credential program was called", not os.listdir(marks), os.listdir(marks))
-        t.expect("no local ref and no FETCH_HEAD changed", ref_state(mac) == before)
-        # the form of commit b802fb3: no `-c` option. The row must see the prompt, or it proves nothing.
-        reader, _ = launcher.load_reader()
-        genv = reader.git_env({"GIT_ALLOW_PROTOCOL": "https:ssh:file", "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
-                               "HOME": mac.home, **env})
-        subprocess.run(["git", "-C", mac.work, "ls-remote", "--symref", "origin", "HEAD"], env=genv,
-                       capture_output=True, timeout=30)
-        t.expect("without the two -c options a credential program is called (the row can see a prompt)",
-                 bool(os.listdir(marks)), os.listdir(marks))
-        # ssh: a stand-in records its arguments; BatchMode=yes must be among them
-        fake = os.path.join(mac.tmp, "fakebin")
-        os.makedirs(fake)
-        record = os.path.join(mac.tmp, "ssh-args")
-        with open(os.path.join(fake, "ssh"), "w") as handle:
-            handle.write("#!/bin/sh\necho \"$@\" > %s\nexit 255\n" % record)
-        os.chmod(os.path.join(fake, "ssh"), 0o755)
-        mac.git("remote", "set-url", "origin", "ssh://nohost.invalid/x.git")
-        run_hook(mac, line, extra_env={"PATH": fake + os.pathsep + mac.env["PATH"]})
-        args = open(record).read() if os.path.exists(record) else ""
-        t.expect("a stand-in ssh sees `-o BatchMode=yes`", "BatchMode=yes" in args, args)
-    finally:
-        if server:
-            server.shutdown()
         mac.cleanup()
     return t.ok
 
@@ -319,28 +210,13 @@ def r07():
     return t.ok
 
 
-@check("R-07", "tip")
-def r07_tip():
+@check("R-07", "checker")
+def r07_checker():
     t, mac = Tally(), installed_mac()
     try:
         envs = os.path.join(mac.common, "codecheck", "ruff")
         notes = new_branch_commit(mac, {"notes/n.txt": "n\n"})
         line = [push_line(notes, "refs/heads/x")]
-        landed = land_on_remote(mac)
-        code, out = run_hook(mac, line)
-        t.expect("a tip call that differs in the ID: NOT CHECKED with the fetch text",
-                 is_nc(code, out) and "fetch the default branch first" in out, out)
-        mac.git("fetch", "-q", "origin")
-        mac.run(["git", "--git-dir", mac.remote, "symbolic-ref", "HEAD", "refs/heads/other"])
-        mac.run(["git", "--git-dir", mac.remote, "update-ref", "refs/heads/other", landed])
-        code, out = run_hook(mac, line)
-        t.expect("a tip call that differs in the name: NOT CHECKED with the fetch text and set-head",
-                 is_nc(code, out) and "git remote set-head origin -a" in out, out)
-        mac.run(["git", "--git-dir", mac.remote, "symbolic-ref", "HEAD", "refs/heads/main"])
-        mac.git("remote", "set-url", "origin", os.path.join(mac.tmp, "gone.git"))
-        code, out = run_hook(mac, line)
-        t.expect("a tip call that fails: NOT CHECKED with the reason", is_nc(code, out) and "tip call" in out, out)
-        mac.git("remote", "set-url", "origin", mac.remote)
         # a default head that holds no checker
         mac.git("checkout", "-q", "main")
         mac.git("reset", "-q", "--hard", "origin/main")
@@ -362,7 +238,7 @@ def r07_tip():
         with replaced(os.path.join(envs, checker.RUFF_VERSION, "bin", "ruff"),
                       "#!/bin/sh\necho called > %s\nexit 3\n" % marker):
             code, out = run_hook(mac, line)
-            t.expect("a notes-only push with a matching tip and a readable checker goes out", code == 0, out)
+            t.expect("a notes-only push with a readable checker goes out", code == 0, out)
             t.expect("the log names no Ruff version and Ruff was not called",
                      checker.RUFF_VERSION not in out and not os.path.exists(marker), out)
             py = mac.commit({"a.py": GOOD}, "one Python file")
@@ -545,8 +421,8 @@ def r11_install():
         mac.run(["git", "-C", clone, "commit", "-q", "-a", "-m", "checker change"])
         mac.run(["git", "-C", clone, "push", "-q", "origin", "main"])
         code, out = run_hook(mac, [push_line(sha3, "refs/heads/z")])
-        t.expect("a checker published and not yet fetched gives NOT CHECKED with `fetch the default branch first`",
-                 is_nc(code, out) and "fetch the default branch first" in out, out)
+        t.expect("a checker published and not yet fetched is not asked for: the result is the same NOT CHECKED naming the launcher, with no fetch text",
+                 is_nc(code, out) and "launcher" in out and "fetch the default branch first" not in out, out)
     finally:
         mac.cleanup()
     return t.ok

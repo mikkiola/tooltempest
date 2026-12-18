@@ -344,12 +344,13 @@ one line to `.git/codecheck/runs.jsonl`. With the check off the hook prints `COD
 step stops, and writes nothing, when `core.hooksPath` is set or a `pre-push` hook that it did not install
 exists.
 
-Before a push the hook asks `origin` for the head of its default branch, with one anonymous read-only call, and
-compares it with the local copy. The launcher never interprets an address: it checks that the push goes to the
-address that `git remote get-url origin` prints, and Git resolves that address itself. A push to another remote,
-to a separate push address (`remote.origin.pushurl`, `pushInsteadOf`), or to an address that the launcher cannot
-compare ends `NOT CHECKED`, never `PASS`; turn the check off with `git config codecheck.enabled false` to push
-there.
+The hook makes no network call and reads no address. It takes the checker from the local copy of the remote
+default branch (`refs/remotes/origin/HEAD`; for a push to that branch, from the previous head), so run
+`git fetch origin` now and then: the copy can be behind, and then Mac and GitHub can give different verdicts
+once, GitHub being the second barrier. A push ends `NOT CHECKED`, never `PASS`, when the local default branch
+is unknown or its commit is missing, when the previous head of a pushed ref is missing, when Git gives the
+hook no refs, and when the hook starts in another repository than the one that installed it. Turn the check
+off with `git config codecheck.enabled false`.
 
 ## Scope
 

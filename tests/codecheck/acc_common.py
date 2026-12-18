@@ -14,9 +14,9 @@ ZERO = "0" * 40
 CHECKS = {
     ("R-01", None): None, ("R-02", None): None, ("R-03", None): None,
     ("R-04", "pair"): None, ("R-04", "before"): None, ("R-04", "pr"): None,
-    ("R-05", None): None, ("R-05", "tip"): None, ("R-05", "cred"): None,
+    ("R-05", None): None, ("R-05", "local"): None,
     ("R-06", None): None,
-    ("R-07", None): None, ("R-07", "tip"): None,
+    ("R-07", None): None, ("R-07", "checker"): None,
     ("R-08", None): None,
     ("R-11", "order"): None, ("R-11", "install"): None,
     ("R-13", None): None,

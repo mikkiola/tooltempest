@@ -1,4 +1,4 @@
-"""Tests of the install step, the pre-push hook, the switch, the tip call and `trial` (Sprint 1, item b).
+"""Tests of the install step, the pre-push hook, the switch and `trial` (Sprint 1, item b).
 
 Written for the Mac entry: a disposable bare remote and a disposable clone; the real `git push` runs the real
 installed hook. The Ruff environment is built by pip from a local wheel directory (CODECHECK_WHEELHOUSE), so
@@ -190,12 +190,12 @@ class HookTests(MacCase):
             self.assertNotEqual(0, code, repr(value))
             self.assertNotIn("CODE CHECK IS OFF", out, repr(value))
 
-    def hook(self, lines, url=None, extra_env=None):
+    def hook(self, lines, url=None, extra_env=None, cwd=None):
         hook = os.path.join(self.mac.common, "hooks", "pre-push")
         if url is None:
             url = self.mac.git("remote", "get-url", "--push", "origin")
         proc = self.mac.run([hook, "origin", url], check=False, input_bytes="".join(lines).encode(),
-                            extra_env=extra_env)
+                            extra_env=extra_env, cwd=cwd)
         return proc.returncode, (proc.stdout + proc.stderr).decode("utf-8", "replace")
 
     def test_exit_codes_are_1_for_blocked_and_2_for_not_checked(self):
@@ -218,37 +218,62 @@ class HookTests(MacCase):
             self.mac.run(["git", "init", "-q", "--bare", "-b", "main", dest])
         return dest
 
-    def test_a_rewrite_rule_on_origin_is_applied_once_by_git(self):
-        # origin is read through `url.*.insteadOf`; Git gives the hook the rewritten address, the launcher
-        # compares it with `git remote get-url origin` and never interprets it.
-        mirror = os.path.join(self.mac.tmp, "mirror")
-        os.makedirs(mirror)
-        self.mac.run(["git", "clone", "-q", "--bare", self.mac.remote, os.path.join(mirror, "r.git")])
-        self.mac.git("config", "url.%s/.insteadOf" % mirror, "mirror:")
-        self.mac.git("remote", "set-url", "origin", "mirror:r.git")
-        self.mac.git("fetch", "-q", "origin")
-        self.mac.git("remote", "set-head", "origin", "main")
-        self.mac.commit({"README": "notes\n"})
-        code, out = self.mac.push("origin", "x")
-        self.assertEqual(0, code, out)
-        self.assertIn("CODE CHECK PASS", out)
+    def test_a_hook_started_in_another_repository_is_not_checked_and_that_switch_is_not_read(self):
+        other = os.path.join(self.mac.tmp, "other-clone")
+        self.mac.run(["git", "init", "-q", "-b", "main", other])
+        self.mac.run(["git", "-C", other, "config", "codecheck.enabled", "false"])
+        sha = self.mac.commit({"a.py": BAD})
+        code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)], cwd=other)
+        self.assertEqual(2, code, out)
+        self.assertNotIn("CODE CHECK IS OFF", out)
 
-    def test_a_relative_origin_url_is_checked(self):
-        self.mac.git("remote", "set-url", "origin", os.path.relpath(self.mac.remote, self.mac.work))
-        self.mac.commit({"README": "notes\n"})
-        code, out = self.mac.push("origin", "x")
-        self.assertEqual(0, code, out)
-        self.assertIn("CODE CHECK PASS", out)
+    def test_the_hook_makes_no_network_call_and_ignores_the_address(self):
+        # The hook reads no address and makes no network call: an unreachable origin, a separate push address
+        # and an unusual address change nothing.
+        dest = self.new_bare("dest.git")
+        self.mac.git("config", "remote.origin.pushurl", dest)
+        self.mac.git("remote", "set-url", "origin", os.path.join(self.mac.tmp, "gone.git"))
+        sha = self.mac.commit({"a.py": GOOD})
+        line = ["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)]
+        for url in ("", "not an address", "https://user:pw@127.0.0.1:9/x.git"):
+            code, out = self.hook(line, url=url)
+            self.assertEqual(0, code, out)
+            self.assertIn("CODE CHECK PASS", out)
+        bad = self.mac.commit({"a.py": BAD})
+        code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (bad, "0" * 40)], url="")
+        self.assertEqual(1, code, out)
 
-    def test_a_push_to_another_remote_is_not_checked(self):
-        other = self.new_bare("other.git")
-        self.mac.git("remote", "add", "other", other)
-        self.mac.commit({"README": "notes\n"})
-        code, out = self.mac.push("other", "x")
+    def test_a_push_to_a_separate_push_address_is_judged(self):
+        dest = self.new_bare("dest.git")
+        self.mac.git("config", "remote.origin.pushurl", dest)
+        self.mac.commit({"a.py": BAD})
+        code, out = self.mac.push("origin", "x")
         self.assertNotEqual(0, code, out)
-        self.assertIn("NOT CHECKED", out)
-        proc = self.mac.run(["git", "--git-dir", other, "rev-parse", "-q", "--verify", "refs/heads/x"], check=False)
+        self.assertIn("BLOCKED", out)
+        proc = self.mac.run(["git", "--git-dir", dest, "rev-parse", "-q", "--verify", "refs/heads/x"], check=False)
         self.assertNotEqual(0, proc.returncode)
+
+    def test_a_default_branch_that_moved_on_the_remote_does_not_block_a_notes_only_push(self):
+        # The checker comes from the local copy of the default branch; a newer remote head is not asked for.
+        clone = os.path.join(self.mac.tmp, "other")
+        self.mac.run(["git", "clone", "-q", self.mac.remote, clone], cwd=self.mac.tmp)
+        self.mac.run(["git", "-C", clone, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "n"])
+        self.mac.run(["git", "-C", clone, "push", "-q", "origin", "main"])
+        self.mac.commit({"notes.txt": "n\n"})
+        code, out = self.mac.push("origin", "x")
+        self.assertEqual(0, code, out)
+
+    def test_no_pushed_refs_is_not_a_pass(self):
+        code, out = self.hook([])
+        self.assertEqual(2, code, out)
+        self.assertIn("NOT CHECKED", out)
+
+    def test_an_unknown_local_default_branch_is_not_checked(self):
+        self.mac.run(["git", "-C", self.mac.work, "remote", "set-head", "origin", "-d"])
+        sha = self.mac.commit({"a.py": GOOD})
+        code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)])
+        self.assertEqual(2, code, out)
+        self.assertIn("remote set-head", out)
 
     def test_a_switch_value_with_a_trailing_newline_does_not_turn_it_off(self):
         self.mac.commit({"a.py": BAD})
@@ -257,68 +282,12 @@ class HookTests(MacCase):
         self.assertNotEqual(0, code, out)
         self.assertNotIn("CODE CHECK IS OFF", out)
 
-    def test_a_password_in_the_push_url_is_not_printed(self):
-        sha = self.mac.commit({"README": "notes\n"})
-        for url, secret in (("https://user:s3cretpass@127.0.0.1:9/x.git", "s3cretpass"),
-                            ("https://user:pa@ssword@127.0.0.1:9/x.git", "ssword"),
-                            ("https://tokenvalue123@127.0.0.1:9/x.git", "tokenvalue123")):
-            code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "1" * 40)], url=url)
-            self.assertEqual(2, code, out)
-            self.assertNotIn(secret, out, url)
-
-    def test_an_empty_push_url_is_not_checked(self):
-        sha = self.mac.commit({"README": "notes\n"})
-        code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)], url="")
-        self.assertEqual(2, code, out)
-
-    def test_a_hook_call_without_a_push_url_is_not_checked(self):
-        sha = self.mac.commit({"a.py": GOOD})
-        hook = os.path.join(self.mac.common, "hooks", "pre-push")
-        proc = self.mac.run([hook, "origin"], check=False,
-                            input_bytes=("refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)).encode())
-        self.assertEqual(2, proc.returncode, proc.stderr)
-        self.assertIn(b"NOT CHECKED", proc.stdout + proc.stderr)
-
-    def test_a_push_url_that_names_another_repository_is_not_checked(self):
-        dest = os.path.join(self.mac.tmp, "dest.git")
-        self.mac.run(["git", "init", "-q", "--bare", "-b", "main", dest])
-        self.mac.git("config", "remote.origin.pushurl", dest)
-        self.mac.commit({"a.py": GOOD})
-        code, out = self.mac.push("origin", "x")
-        self.assertNotEqual(0, code, out)
-        self.assertIn("NOT CHECKED", out)
-        proc = self.mac.run(["git", "--git-dir", dest, "rev-parse", "-q", "--verify", "refs/heads/x"], check=False)
-        self.assertNotEqual(0, proc.returncode)
-
     def test_other_values_do_not_turn_it_off(self):
         self.mac.commit({"a.py": BAD})
         for value in ("no", "off", "0", "False"):
             self.mac.git("config", "codecheck.enabled", value)
             code, out = self.mac.push("origin", "x")
             self.assertNotEqual(0, code, value)
-
-    def test_tip_call_name_or_id_difference_is_not_checked_even_for_notes_only(self):
-        self.mac.git("checkout", "-q", "main")
-        # a second commit lands on the remote that the clone has not fetched
-        clone = os.path.join(self.mac.tmp, "other")
-        self.mac.run(["git", "clone", "-q", self.mac.remote, clone], cwd=self.mac.tmp)
-        self.mac.run(["git", "-C", clone, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "n"])
-        self.mac.run(["git", "-C", clone, "push", "-q", "origin", "main"])
-        self.mac.git("checkout", "-q", "x")
-        self.mac.commit({"notes.txt": "n\n"})
-        code, out = self.mac.push("origin", "x")
-        self.assertNotEqual(0, code)
-        self.assertIn("fetch the default branch first", out)
-        self.assertIsNone(self.mac.remote_ref("refs/heads/x"))
-        self.mac.git("fetch", "-q", "origin")
-        code, out = self.mac.push("origin", "x")
-        self.assertEqual(0, code, out)
-
-    def test_tip_call_failure_is_not_checked(self):
-        self.mac.commit({"notes.txt": "n\n"})
-        self.mac.git("remote", "set-url", "origin", os.path.join(self.mac.tmp, "gone.git"))
-        proc = self.mac.run(["git", "push", os.path.join(self.mac.tmp, "gone.git"), "x"], check=False)
-        self.assertNotEqual(0, proc.returncode)
 
     def test_notes_only_push_goes_out_without_ruff(self):
         self.mac.run(["mv", os.path.join(self.mac.common, "codecheck", "ruff"),

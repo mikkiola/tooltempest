@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """ToolTempest code check: the launcher (standard library only).
 
-The launcher never judges code. It finds the commit C on the remote default branch, reads the checker
-(`scripts/codecheck.py`) from C through the verified Git object reader, and runs it. A checker that a
+The launcher never judges code. It finds the commit C of the local copy of the remote default branch,
+reads the checker (`scripts/codecheck.py`)
+from C through the verified Git object reader, and runs it. A checker that a
 pushed commit could change would let that commit weaken its own check, so the checker always comes from C.
 
 The reader (`scripts/tooling_core/objects.py`) is the one file the launcher must trust before it can read
@@ -15,7 +16,6 @@ import datetime
 import hashlib
 import json
 import os
-import re
 import secrets
 import shlex
 import subprocess
@@ -120,7 +120,7 @@ def report(result, out):
 
 
 def cmd_ci(args, out):
-    """The check on GitHub: C comes from the command line and the launcher makes no tip call."""
+    """The check on GitHub: C comes from the command line and the launcher asks no remote."""
     request = {"environment": "github", "run_id": args.run_id or "ci"}
     if args.ruff_envs:
         request["ruff_envs"] = args.ruff_envs
@@ -140,7 +140,7 @@ def cmd_ci(args, out):
     return report(run_checker(args.repo, args.checker, request, out), out)
 
 
-# --- The Mac: switch, tip call, install, hook, trial ------------------------------------------------
+# --- The Mac: switch, install, hook, trial ------------------------------------------------
 
 HOOK_MARKER = "# codecheck: managed pre-push hook"
 HOOK_TEXT = (
@@ -152,7 +152,6 @@ HOOK_TEXT = (
     "fi\n"
     'exec python3 "$d/codecheck/run" pre-push "$@"\n'
 )
-TIP_TIMEOUT = 10.0
 RUNS_FILE = "runs.jsonl"
 CASES_FILE = os.path.join("docs", "code-check-cases.md")
 SCRIPT_PATHS = {"launcher": "scripts/codecheck_launch.py", "reader": "scripts/tooling_core/objects.py"}
@@ -197,49 +196,6 @@ def append_run(common, run_id, verdict, files, seconds, out):
         out.write("warning: the run record was not written: %s\n" % exc)
 
 
-def redact(text):
-    """Remove the credentials of an http(s) address from a text that is printed or logged."""
-    return re.sub(r"(https?://)[^/\s]*@", r"\1***@", text)
-
-
-def push_goes_to_origin(reader, repo, remote_name, url):
-    """True only when the push goes where `origin` is read from: Git named the remote `origin` and gave the
-    hook the very address that `git remote get-url origin` prints. The launcher never interprets an address
-    itself (a `~`, a relative path, a rewrite rule): it compares two strings that Git produced, and the tip
-    call below names the remote, so Git resolves the address as it does for the push."""
-    if remote_name != "origin" or not url:
-        return False
-    try:
-        done = reader.run_git(["remote", "get-url", "origin"], cwd=repo, ok_codes=(0, 1, 2, 128))
-    except (reader.GitFailure, reader.GitMissing):
-        return False
-    return done.returncode == 0 and done.stdout.decode("utf-8", "replace").rstrip("\n") == url
-
-
-def tip_call(reader, cwd):
-    """One anonymous `git ls-remote --symref origin HEAD`, run from the directory in which Git runs the hook
-    (a relative address of `origin` is read from there). Returns (branch name, object id) of the remote."""
-    env = reader.git_env({"GIT_ALLOW_PROTOCOL": "https:ssh:file", "GIT_SSH_COMMAND": "ssh -o BatchMode=yes"})
-    try:
-        done = reader.run_git(["-c", "core.askPass=", "-c", "credential.helper=", "ls-remote", "--symref",
-                               "origin", "HEAD"], cwd=cwd, env=env, timeout=TIP_TIMEOUT)
-    except (reader.GitFailure, reader.GitMissing) as exc:
-        raise Unavailable("the tip call did not answer: %s" % redact(str(exc)))
-    name = oid = None
-    for line in done.stdout.decode("utf-8", "replace").splitlines():
-        if line.startswith("ref: ") and line.endswith("\tHEAD"):
-            target = line[5:-5].strip()
-            if target.startswith("refs/heads/"):
-                name = target[len("refs/heads/"):]
-        else:
-            parts = line.split("\t")
-            if len(parts) == 2 and parts[1] == "HEAD" and reader.is_oid(parts[0]):
-                oid = parts[0]
-    if name is None or oid is None:
-        raise Unavailable("the remote HEAD gave no branch name or no object id (a detached HEAD?)")
-    return name, oid
-
-
 def local_default(reader, repo):
     """(branch name, commit) of the local refs/remotes/origin/HEAD, or raises Unavailable."""
     try:
@@ -257,20 +213,6 @@ def local_default(reader, repo):
         return target[len(prefix):], oid.stdout.decode("ascii").strip()
     except (reader.GitFailure, reader.GitMissing) as exc:
         raise Unavailable("a Git command did not finish: %s" % exc)
-
-
-def confirm_tip(reader, repo):
-    """The tip call and the comparison with the local copy. Returns the confirmed default head commit."""
-    name, oid = tip_call(reader, os.getcwd())   # a relative address of origin means what it means to the push
-    local_name, local_oid = local_default(reader, repo)
-    if name != local_name:
-        raise Unavailable("fetch the default branch first: the remote default branch is %s, the local copy "
-                          "says %s; run `git fetch origin` and `git remote set-head origin -a`"
-                          % (name, local_name))
-    if oid != local_oid:
-        raise Unavailable("fetch the default branch first: the remote %s is at %s, the local copy is at %s"
-                          % (name, oid, local_oid))
-    return name, local_oid
 
 
 def commit_held(reader, repo, oid):
@@ -295,6 +237,10 @@ def cmd_pre_push(args, out, stdin):
     except Unavailable as exc:
         out.write("CODE CHECK NOT CHECKED: %s\n" % exc)
         return 2
+    if os.path.realpath(common) != os.path.realpath(os.path.dirname(here())):
+        out.write("CODE CHECK NOT CHECKED: the current directory is in another repository than the one that "
+                  "installed this hook\n")
+        return 2
     if check_is_off(common):
         out.write("CODE CHECK IS OFF\n")
         return 0
@@ -307,12 +253,9 @@ def cmd_pre_push(args, out, stdin):
         pushed = parse_push_lines(stdin.read(), reader)
         for entry in pushed:
             out.write("CODE CHECK checked %s %s\n" % (entry["ref"], entry["after"]))
-        remote_name = args.remote[0] if args.remote else ""
-        remote_url = args.remote[1] if len(args.remote) > 1 else ""
-        if not push_goes_to_origin(reader, common, remote_name, remote_url):
-            raise Unavailable("only a push to the address of `origin` is checked: this push goes to a remote "
-                              "that is not `origin`, to a separate push address, or the address is unknown")
-        default_name, tip = confirm_tip(reader, common)
+        if not pushed:
+            raise Unavailable("the hook got no pushed refs, so there is nothing that a verdict could cover")
+        default_name, tip = local_default(reader, common)   # the local copy; no network call, no address read
         groups = {}
         for entry in pushed:
             is_default = entry["ref"] == "refs/heads/" + default_name
@@ -339,10 +282,10 @@ def cmd_pre_push(args, out, stdin):
                 reasons.append(result["reason"])
     except Unavailable as exc:
         verdicts.append("NOT CHECKED")
-        reasons.append(redact(str(exc)))
+        reasons.append(str(exc))
     except Exception as exc:
         verdicts.append("NOT CHECKED")
-        reasons.append("the launcher failed: %s: %s" % (type(exc).__name__, redact(str(exc))))
+        reasons.append("the launcher failed: %s: %s" % (type(exc).__name__, str(exc)))
     verdict = ("BLOCKED" if "BLOCKED" in verdicts else "NOT CHECKED" if "NOT CHECKED" in verdicts else "PASS")
     seconds = round(time.monotonic() - started, 2)
     append_run(common, run_id, verdict, files, seconds, out)
@@ -532,7 +475,7 @@ def build_parser():
     ci.add_argument("--after")
     ci.add_argument("--default-branch")
     sub.add_parser("install", help="install the hook, the launcher, the reader and the Ruff environment")
-    pre = sub.add_parser("pre-push", help="the hook entry (Git passes the remote name and url)")
+    pre = sub.add_parser("pre-push", help="the hook entry (Git passes the remote name and address; the launcher ignores both)")
     pre.add_argument("remote", nargs="*")
     trial = sub.add_parser("trial", help="count the trial records")
     trial.add_argument("--cases", default=None)
