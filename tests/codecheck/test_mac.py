@@ -226,6 +226,10 @@ class HookTests(MacCase):
         code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)], cwd=other)
         self.assertEqual(2, code, out)
         self.assertNotIn("CODE CHECK IS OFF", out)
+        # the refusal is recorded in the journal of the repository that installed the hook (R-03)
+        with open(os.path.join(self.mac.common, "codecheck", "runs.jsonl")) as handle:
+            last = handle.read().splitlines()[-1]
+        self.assertIn('"verdict": "NOT CHECKED"', last)
 
     def test_the_hook_makes_no_network_call_and_ignores_the_address(self):
         # The hook reads no address and makes no network call: an unreachable origin, a separate push address
@@ -322,6 +326,7 @@ class TrialTests(MacCase):
         runs = os.path.join(self.mac.common, "codecheck", "runs.jsonl")
         rows = [("R1", "BLOCKED"), ("R2", "BLOCKED"), ("R3", "NOT CHECKED"), ("R4", "PASS")]
         with open(runs, "w") as handle:
+            handle.write("5\nnull\n[1]\n")      # valid JSON that is not a record is skipped
             for run_id, verdict in rows:
                 handle.write(json.dumps({"run": run_id, "date": "d", "verdict": verdict, "files": 1,
                                          "seconds": 0.1}) + "\n")

@@ -347,8 +347,9 @@ exists.
 The hook makes no network call and reads no address. It takes the checker from the local copy of the remote
 default branch (`refs/remotes/origin/HEAD`; for a push to that branch, from the previous head), so run
 `git fetch origin` now and then: the copy can be behind, and then Mac and GitHub can give different verdicts
-once, GitHub being the second barrier. A push ends `NOT CHECKED`, never `PASS`, when the local default branch
-is unknown or its commit is missing, when the previous head of a pushed ref is missing, when Git gives the
+once. GitHub protects nothing here: `main` has no branch protection, so the local hook is the only
+blocking barrier and a GitHub check only shows a red mark afterwards. A push ends `NOT CHECKED`, never
+`PASS`, when the local default branch is unknown or its commit is missing, when the previous head of a pushed ref is missing, when Git gives the
 hook no refs, and when the hook starts in another repository than the one that installed it. Turn the check
 off with `git config codecheck.enabled false`.
 

@@ -104,7 +104,11 @@ def run_checker(repo, commit, request, out, reader_dir=None):
         out.write("CODE CHECK checker commit %s\n" % commit)
         request = dict(request, repo=repo, commit=commit,
                        installed={"launcher": launcher_hash, "reader": reader_hash})
-        return checker.run(reader, request, out)
+        result = checker.run(reader, request, out)
+        if (not isinstance(result, dict) or result.get("verdict") not in EXIT
+                or not isinstance(result.get("files"), int) or not isinstance(result.get("findings"), int)):
+            raise Unavailable("the checker at %s gave an answer that is not a known verdict" % commit)
+        return result
     except Unavailable as exc:
         return {"verdict": "NOT CHECKED", "files": 0, "findings": 0, "seconds": 0.0, "reason": str(exc)}
     except Exception as exc:
@@ -240,6 +244,8 @@ def cmd_pre_push(args, out, stdin):
     if os.path.realpath(common) != os.path.realpath(os.path.dirname(here())):
         out.write("CODE CHECK NOT CHECKED: the current directory is in another repository than the one that "
                   "installed this hook\n")
+        installed = os.path.dirname(here())
+        append_run(installed, new_run_id(), "NOT CHECKED", 0, 0.0, out)   # the journal of the installing repository
         return 2
     if check_is_off(common):
         out.write("CODE CHECK IS OFF\n")
@@ -286,7 +292,8 @@ def cmd_pre_push(args, out, stdin):
     except Exception as exc:
         verdicts.append("NOT CHECKED")
         reasons.append("the launcher failed: %s: %s" % (type(exc).__name__, str(exc)))
-    verdict = ("BLOCKED" if "BLOCKED" in verdicts else "NOT CHECKED" if "NOT CHECKED" in verdicts else "PASS")
+    verdict = ("BLOCKED" if "BLOCKED" in verdicts else
+               "PASS" if verdicts and all(v == "PASS" for v in verdicts) else "NOT CHECKED")
     seconds = round(time.monotonic() - started, 2)
     append_run(common, run_id, verdict, files, seconds, out)
     out.write("CODE CHECK %s: run %s, %d file(s), %.2f s%s\n"
@@ -432,9 +439,11 @@ def cmd_trial(args, out):
         with open(path, encoding="utf-8") as handle:
             for line in handle:
                 try:
-                    runs.append(json.loads(line))
+                    row = json.loads(line)
                 except ValueError:
                     continue
+                if isinstance(row, dict):
+                    runs.append(row)
     blocked = {r.get("run") for r in runs if r.get("verdict") == "BLOCKED"}
     cases = args.cases
     if cases is None:

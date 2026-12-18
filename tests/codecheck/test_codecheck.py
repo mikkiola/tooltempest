@@ -351,6 +351,30 @@ class LauncherTests(CodecheckTestCase):
         self.addCleanup(self.repo.cleanup)
         self.repo.git("checkout", "-q", "-b", "feat")
 
+    def test_a_checker_answer_that_is_not_a_known_verdict_is_not_checked(self):
+        class Fake:
+            def __init__(self, result):
+                self.result = result
+
+            def run(self, reader, request, out):
+                return self.result
+        good = {"verdict": "PASS", "files": 0, "findings": 0, "seconds": 0.0}
+        answers = ({"verdict": "ERROR", "files": 0, "findings": 0}, {"verdict": None, "files": 0, "findings": 0},
+                   {"files": 0, "findings": 0}, {"verdict": "PASS"}, "PASS", None,
+                   {"verdict": "pass", "files": 0, "findings": 0})
+        original = launcher.load_checker
+        try:
+            for answer in answers:
+                launcher.load_checker = lambda reader, store, commit, a=answer: Fake(a)
+                result = launcher.run_checker(self.repo.root, self.repo.p0, {"kind": "pr"}, io.StringIO())
+                self.assertEqual("NOT CHECKED", result["verdict"], answer)
+                self.assertEqual(2, launcher.report(result, io.StringIO()), answer)
+            launcher.load_checker = lambda reader, store, commit: Fake(good)
+            result = launcher.run_checker(self.repo.root, self.repo.p0, {"kind": "pr"}, io.StringIO())
+            self.assertEqual("PASS", result["verdict"])
+        finally:
+            launcher.load_checker = original
+
     def test_ci_pull_request_exit_codes(self):
         self.repo.commit_files({"a.py": GOOD})
         code, out = self.repo.ci("--base", self.repo.p0, "--head", self.repo.git("rev-parse", "HEAD"))
