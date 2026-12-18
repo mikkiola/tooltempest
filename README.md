@@ -339,6 +339,23 @@ git config codecheck.enabled true                # turns it on again
 python3 scripts/codecheck.py tree                # checks every tracked Python file of HEAD with the work-tree checker
 ```
 
+A consumer repository pins ToolTempest in `.tooltempest.lock`. There the hook reads the checker from the pinned
+commit, found in the ToolTempest clone that `scripts/tooling.py` uses (`~/.cache/tooltempest/repo`, or the path in
+`CODECHECK_SOURCE`), because a consumer does not track its materialized scripts. The lock is read from the local
+default branch. A pinned commit that this clone lacks, or a lock without a full commit id, ends `NOT CHECKED`.
+
+```bash
+python3 "$(git rev-parse --path-format=absolute --git-common-dir)/codecheck/run" changed [--session KEY]   # the work of the current task: exit 0 clear, 1 new breakage, 2 not checked, 3 ask the Owner
+```
+
+`changed` checks the Python files that differ from the merge base with the default branch, untracked files
+included, and the task commits. A finding that the base version of a file already holds, or one that a task commit
+holds and the work tree lost, gives exit 3: do not fix it, ask the Owner. With `--session`, the fourth counted run
+with breakage and a changed work tree gives exit 3. Exit 1 can also print `ASK THE OWNER` lines: fix only the
+`BLOCKED` lines and never those. Exit 4 (a hint or a due proposal) belongs to the experiment
+E-01 to E-04 and is not produced yet. `changed` reports `NOT CHECKED` when the managed hook is missing, changed or
+bypassed by `core.hooksPath`.
+
 The check reads the Git objects of the pushed commits, not the work tree. Each run prints a run ID and appends
 one line to `.git/codecheck/runs.jsonl`. With the check off the hook prints `CODE CHECK IS OFF`. The install
 step stops, and writes nothing, when `core.hooksPath` is set or a `pre-push` hook that it did not install

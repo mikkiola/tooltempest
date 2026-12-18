@@ -393,7 +393,18 @@ def run(reader, request, out):
         repo = request["repo"]
         store = reader.ObjectStore(repo)
         if request.get("installed") is not None:
-            check_installed(store, reader, request["commit"], request["installed"])
+            source = reader.ObjectStore(request["source"]) if request.get("source") else store
+            try:
+                check_installed(source, reader, request["commit"], request["installed"])
+            finally:
+                if source is not store:
+                    source.close()
+        if request.get("kind") == "changed":
+            code, files, count = changed_check(store, reader, request, out)
+            result.update(verdict={0: PASS, 1: BLOCKED, 3: BLOCKED}.get(code, NOT_CHECKED), files=files,
+                          findings=count, exit=code)
+            result["seconds"] = round(time.monotonic() - started, 2)
+            return result
         commits = select_commits(reader, repo, request)
         envs = request.get("ruff_envs")
         verdict, files, findings = check_commits(store, reader, commits, lambda: locate_ruff(envs), out,
@@ -411,6 +422,168 @@ def run(reader, request, out):
                 pass
     result["seconds"] = round(time.monotonic() - started, 2)
     return result
+
+
+# --- changed: the work of the current task (R-09) ---------------------------------------------------
+
+ATTEMPTS_LIMIT = 4   # the fourth counted run with breakage asks the Owner
+
+
+def _is_python_name(name):
+    return name.endswith(".py") or name.endswith(".pyi")
+
+
+def _task_files(reader, worktree, base):
+    """(path, base path or None) of the Python files that differ from `base`, untracked files included."""
+    found = {}
+    done = _git(reader, worktree, ["diff", "--name-status", "-z", "-M", base, "--"])
+    parts = done.stdout.split(b"\0")
+    i = 0
+    while i < len(parts) and parts[i]:
+        status = parts[i].decode("ascii", "replace")
+        if status[0] in "RC":
+            old, new = _decode_path(parts[i + 1]), _decode_path(parts[i + 2])
+            i += 3
+            found[new] = old
+        else:
+            path = _decode_path(parts[i + 1])
+            i += 2
+            if status[0] != "D":
+                found[path] = path if status[0] != "A" else None
+    done = _git(reader, worktree, ["ls-files", "-z", "--others", "--exclude-standard"])
+    for raw in done.stdout.split(b"\0"):
+        if raw:
+            found.setdefault(_decode_path(raw), None)
+    return sorted((p, b) for p, b in found.items() if _is_python_name(p))
+
+
+def _map_lines(base_text, work_text):
+    """{work line: base line} for the lines that the two texts hold unchanged."""
+    import difflib
+    a, b = base_text.split("\n"), work_text.split("\n")
+    mapped = {}
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                mapped[j1 + k + 1] = i1 + k + 1
+    return mapped
+
+
+def _attempt_path(directory, key):
+    return os.path.join(directory, hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".json")
+
+
+def _count_attempt(directory, key, digest):
+    """Store the attempt of this key. A run with the stored hash adds nothing. Returns the count."""
+    path = _attempt_path(directory, key)
+    stored = {}
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            stored = json.load(handle)
+    except (OSError, ValueError):
+        stored = {}
+    if not isinstance(stored, dict):
+        stored = {}
+    count = stored.get("count", 0) if isinstance(stored.get("count", 0), int) else 0
+    if stored.get("hash") != digest:
+        count += 1
+        os.makedirs(directory, exist_ok=True)
+        tmp = path + ".tmp-%d" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump({"hash": digest, "count": count}, handle)
+        os.replace(tmp, path)
+    return count
+
+
+def _reset_attempt(directory, key):
+    try:
+        os.remove(_attempt_path(directory, key))
+    except OSError:
+        pass
+
+
+def changed_check(store, reader, request, out):
+    """Check the work of the task: the work tree against the merge base, and the task commits.
+
+    Exit codes: 0 nothing to report, 1 new breakage, 2 not checked (raised as NotChecked), 3 ask the
+    Owner. Exit 4 (a hint or a due proposal) belongs to the experiment E-01 to E-04 and is not produced.
+    """
+    repo, worktree, default_head = request["repo"], request["worktree"], request["default_head"]
+    done = _git(reader, worktree, ["merge-base", "HEAD", default_head], ok=(0, 1))
+    if done.returncode != 0:
+        raise NotChecked("HEAD and the default branch share no merge base")
+    base = done.stdout.decode("ascii").strip()
+    ruff = locate_ruff(request.get("ruff_envs"))
+    work = _task_files(reader, worktree, base)
+    new, old, digest = [], [], hashlib.sha256()
+    work_codes = {}
+    with tempfile.TemporaryDirectory(prefix="codecheck-") as cwd:
+        for path, base_path in work:
+            full = os.path.join(worktree, path)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            with open(full, "rb") as handle:
+                data = handle.read()
+            digest.update(path.encode("utf-8") + b"\0" + hashlib.sha256(data).digest())
+            found = run_ruff(ruff, data, path, cwd)
+            counts = {}
+            for _l, code, _m in found:
+                counts[code] = counts.get(code, 0) + 1
+            work_codes[path] = counts
+            if not found:
+                continue
+            held = {}
+            mapped = {}
+            if base_path is not None:
+                entry = store.resolve(base, base_path)
+                if entry is not None and entry.mode in MODE_FILES:
+                    old_data = store.read_blob(entry.oid)
+                    held = {(line, code) for line, code, _m in run_ruff(ruff, old_data, base_path, cwd)}
+                    try:
+                        mapped = _map_lines(old_data.decode("utf-8"), data.decode("utf-8"))
+                    except UnicodeDecodeError:
+                        mapped = {}
+            for line, code, message in found:
+                (old if (mapped.get(line), code) in held else new).append((path, line, code, message))
+        # task commits: the commits of HEAD that the remote default branch does not hold
+        head = _git_head(reader, worktree)
+        entry = {"ref": "HEAD", "before": "0" * 40, "after": head, "is_default": False}
+        commits = select_commits(reader, repo, {"refs": [entry], "default_head": default_head,
+                                                "environment": "mac"})
+        _verdict, _n, committed = check_commits(store, reader, commits, lambda: ruff, _Quiet(), "")
+    held_in_commits = {}
+    for _c, path, _l, code, _m in committed:
+        held_in_commits.setdefault((path, code), set()).add(_l)
+    gone = sorted(key for key, spots in held_in_commits.items()
+                  if len(spots) > work_codes.get(key[0], {}).get(key[1], 0))
+    for path, line, code, message in new:
+        out.write("BLOCKED work-tree %s:%d %s %s (%s)\n" % (path, line, code, message, RULE_REASON.get(code, "?")))
+    for path, line, code, message in old:
+        out.write("ASK THE OWNER %s:%d %s %s: the base version of this file holds the same finding; "
+                  "do not fix it\n" % (path, line, code, message))
+    for path, code in gone:
+        out.write("ASK THE OWNER %s %s: a task commit holds this finding and the work tree does not; "
+                  "do not rewrite commits without the Owner's yes\n" % (path, code))
+    count = len(new) + len(old) + len(gone)
+    key, directory = request.get("session"), request.get("attempts_dir")
+    if new:
+        code = 1
+        if key and directory:
+            attempts = _count_attempt(directory, key, digest.hexdigest())
+            out.write("CODE CHECK attempt %d of %d\n" % (attempts, ATTEMPTS_LIMIT))
+            if attempts >= ATTEMPTS_LIMIT:
+                out.write("ASK THE OWNER: %d counted runs with breakage; stop and ask\n" % attempts)
+                code = 3
+    else:
+        code = 3 if (old or gone) else 0
+        if key and directory and not count:
+            _reset_attempt(directory, key)
+    return code, len(work), count
+
+
+class _Quiet:
+    def write(self, _text):
+        return 0
 
 
 # --- Command line -----------------------------------------------------------------------------------

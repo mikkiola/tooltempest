@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acc_common import CHECKS, check  # noqa: E402,F401
 import acc_rows_a  # noqa: E402,F401
 import acc_rows_b  # noqa: E402,F401
+import acc_rows_c  # noqa: E402,F401
 
 
 def run(row_id, name):

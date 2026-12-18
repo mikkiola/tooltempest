@@ -90,19 +90,19 @@ def load_checker(reader, store, commit):
     return module
 
 
-def run_checker(repo, commit, request, out, reader_dir=None):
+def run_checker(repo, commit, request, out, reader_dir=None, source=None):
     """Run the checker of `commit` on `request`. Returns the checker's result dict; never raises."""
     try:
         reader, reader_hash = load_reader(reader_dir)
         with open(os.path.abspath(__file__), "rb") as handle:
             launcher_hash = _sha256(handle.read())
-        store = reader.ObjectStore(repo)
+        store = reader.ObjectStore(source or repo)
         try:
             checker = load_checker(reader, store, commit)
         finally:
             store.close()
         out.write("CODE CHECK checker commit %s\n" % commit)
-        request = dict(request, repo=repo, commit=commit,
+        request = dict(request, repo=repo, commit=commit, source=source,
                        installed={"launcher": launcher_hash, "reader": reader_hash})
         result = checker.run(reader, request, out)
         if (not isinstance(result, dict) or result.get("verdict") not in EXIT
@@ -224,6 +224,35 @@ def commit_held(reader, repo, oid):
     return done.returncode == 0
 
 
+LOCK_PATH = ".tooltempest.lock"
+DEFAULT_SOURCE = "~/.cache/tooltempest/repo"
+
+
+def pinned_checker(reader, common, tip):
+    """(commit, source directory) of the checker that the consumer pins, or (None, None) without a pin.
+
+    A consumer does not track the materialized scripts, so the checker cannot come from its own tree. It
+    comes from the commit that `.tooltempest.lock` holds at the local default branch, read from the
+    ToolTempest clone that `tooling.py` uses (the variable CODECHECK_SOURCE overrides the path).
+    ToolTempest itself has no lock and keeps the rule of its own default branch.
+    """
+    store = reader.ObjectStore(common)
+    try:
+        entry = store.resolve(tip, LOCK_PATH)
+        if entry is None:
+            return None, None
+        try:
+            commit = json.loads(store.read_blob(entry.oid).decode("utf-8")).get("commit")
+        except (ValueError, AttributeError):
+            raise Unavailable("%s at the default branch is not readable" % LOCK_PATH)
+    finally:
+        store.close()
+    if not (isinstance(commit, str) and reader.is_oid(commit)):
+        raise Unavailable("%s holds no full commit id" % LOCK_PATH)
+    source = os.path.abspath(os.path.expanduser(os.environ.get("CODECHECK_SOURCE") or DEFAULT_SOURCE))
+    return commit, source
+
+
 def parse_push_lines(text, reader):
     lines = []
     for raw in text.splitlines():
@@ -262,11 +291,14 @@ def cmd_pre_push(args, out, stdin):
         if not pushed:
             raise Unavailable("the hook got no pushed refs, so there is nothing that a verdict could cover")
         default_name, tip = local_default(reader, common)   # the local copy; no network call, no address read
+        pin, source = pinned_checker(reader, common, tip)
         groups = {}
         for entry in pushed:
             is_default = entry["ref"] == "refs/heads/" + default_name
             entry = dict(entry, is_default=is_default)
-            if is_default and entry["after"] not in ZERO_OID:
+            if pin:
+                chosen = pin
+            elif is_default and entry["after"] not in ZERO_OID:
                 if entry["before"] in ZERO_OID:
                     raise Unavailable("%s is new on the default branch, so no previous head gives a checker"
                                       % entry["ref"])
@@ -275,13 +307,17 @@ def cmd_pre_push(args, out, stdin):
                 chosen = tip
             groups.setdefault(chosen, []).append(entry)
         for chosen, entries in groups.items():
-            if not commit_held(reader, common, chosen):
+            if not commit_held(reader, source or common, chosen):
+                if pin:
+                    raise Unavailable("the ToolTempest clone %s does not hold the pinned commit %s; update that "
+                                      "clone (`git -C %s fetch origin`) and push again"
+                                      % (source, chosen, shlex.quote(source)))
                 raise Unavailable("the clone does not hold commit %s that holds the checker; "
                                   "run `git fetch origin %s` and push again"
                                   % (chosen, shlex.quote("refs/heads/" + default_name)))
             request = {"kind": "push", "refs": entries, "default_head": tip, "environment": "mac",
                        "run_id": run_id, "ruff_envs": os.path.join(common, "codecheck", "ruff")}
-            result = run_checker(common, chosen, request, out)
+            result = run_checker(common, chosen, request, out, source=source)
             verdicts.append(result["verdict"])
             files += result["files"]
             if result.get("reason"):
@@ -358,7 +394,10 @@ def cmd_install(args, out):
                           % (hook, shlex.quote(os.path.join(common, "codecheck", "run"))))
                 return 1
         name, head = local_default(reader, common)
-        store = reader.ObjectStore(common)
+        pin, source = pinned_checker(reader, common, head)
+        if pin:
+            head = pin
+        store = reader.ObjectStore(source if pin else common)
         try:
             blobs = {}
             for label, path in SCRIPT_PATHS.items():
@@ -464,6 +503,60 @@ def cmd_trial(args, out):
     return 0
 
 
+def hook_in_order(common):
+    """None when the installed hook is the managed one and Git will run it, else the reason."""
+    hook = os.path.join(common, "hooks", "pre-push")
+    try:
+        with open(hook, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return "the pre-push hook is missing; run `python3 scripts/codecheck_launch.py install`"
+    if data != HOOK_TEXT.encode("utf-8"):
+        return "the pre-push hook differs from the managed hook; run the install step again"
+    if _hooks_path_set(os.getcwd()):
+        return "core.hooksPath is set, so Git does not run the managed hook"
+    return None
+
+
+def cmd_changed(args, out):
+    """The work of the current task: exit 0 nothing, 1 new breakage, 2 not checked, 3 ask the Owner."""
+    try:
+        common = common_dir()
+    except Unavailable as exc:
+        out.write("CODE CHECK NOT CHECKED: %s\n" % exc)
+        return 2
+    if check_is_off(common):
+        out.write("CODE CHECK IS OFF\n")
+        return 0
+    try:
+        reason = hook_in_order(common)
+        if reason:
+            raise Unavailable(reason)
+        worktree = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
+                                  env=_plain_env()).stdout.decode("utf-8", "replace").strip()
+        reader, _digest = load_reader()
+        name, tip = local_default(reader, common)
+        pin, source = pinned_checker(reader, common, tip)
+        chosen = pin or tip
+        if not commit_held(reader, source or common, chosen):
+            raise Unavailable("the clone does not hold commit %s that holds the checker" % chosen)
+        request = {"kind": "changed", "default_head": tip, "environment": "mac", "worktree": worktree,
+                   "ruff_envs": os.path.join(common, "codecheck", "ruff"), "session": args.session,
+                   "attempts_dir": os.path.join(common, "codecheck", "attempts")}
+        result = run_checker(common, chosen, request, out, source=source)
+    except Unavailable as exc:
+        out.write("CODE CHECK NOT CHECKED: %s\n" % exc)
+        return 2
+    except Exception as exc:
+        out.write("CODE CHECK NOT CHECKED: %s: %s\n" % (type(exc).__name__, exc))
+        return 2
+    code = result.get("exit", EXIT[result["verdict"]])
+    out.write("CODE CHECK changed: exit %d, %d file(s), %d finding(s)%s\n"
+              % (code, result["files"], result["findings"],
+                 "; " + result["reason"] if result.get("reason") else ""))
+    return code
+
+
 def _usage(out, text):
     out.write("usage error: %s\n" % text)
     return 64
@@ -486,6 +579,8 @@ def build_parser():
     sub.add_parser("install", help="install the hook, the launcher, the reader and the Ruff environment")
     pre = sub.add_parser("pre-push", help="the hook entry (Git passes the remote name and address; the launcher ignores both)")
     pre.add_argument("remote", nargs="*")
+    changed = sub.add_parser("changed", help="check the work of the current task")
+    changed.add_argument("--session", default=None)
     trial = sub.add_parser("trial", help="count the trial records")
     trial.add_argument("--cases", default=None)
     return parser
@@ -505,6 +600,8 @@ def main(argv=None, out=None):
         return cmd_pre_push(args, sys.stderr if out is sys.stdout else out, sys.stdin)
     if args.command == "trial":
         return cmd_trial(args, out)
+    if args.command == "changed":
+        return cmd_changed(args, out)
     return _usage(out, "a command is required: ci, install, pre-push or trial")
 
 
