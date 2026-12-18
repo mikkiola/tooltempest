@@ -207,12 +207,21 @@ def resolve_destination(url):
     the directory in which the hook runs (where Git resolved it), not from the Git directory."""
     if not url or "://" in url or url.startswith("-") or os.path.isabs(url) or _scp_like(url):
         return url
-    return os.path.abspath(os.path.join(os.getcwd(), url))
+    # No normalisation: `link/../x` means the parent of the link target, which the kernel follows and `abspath`
+    # would not. `os.getcwd()` is the physical directory, so the joined path means what Git's own call meant.
+    return os.path.join(os.getcwd(), url)
 
 
 def redact(text):
     """Remove the credentials of an http(s) address from a text that is printed or logged."""
     return re.sub(r"(https?://)[^/\s]*@", r"\1***@", text)
+
+
+def git_too_old(version_text):
+    """True when `git --version` text names a Git older than 2.32 or cannot be read. Before 2.32 Git ignores
+    GIT_CONFIG_GLOBAL, so the tip call could not keep the user's rewrite rules away from the address."""
+    match = re.match(r"git version (\d+)\.(\d+)", version_text.strip())
+    return match is None or (int(match.group(1)), int(match.group(2))) < (2, 32)
 
 
 def tip_call(reader, destination):
@@ -223,14 +232,22 @@ def tip_call(reader, destination):
     """
     if not destination or destination.startswith("-"):
         raise Unavailable("the push destination %r cannot be used for the tip call" % redact(destination))
-    # The call runs outside any repository and without user and system Git config: the address that Git gives
-    # the hook is already the final one, and a rewrite rule (`url.*.insteadOf`) must not change it again.
+    # The call uses a throwaway empty repository that it names with --git-dir, so Git looks for no other
+    # repository (a temporary directory inside a checkout would otherwise find its config), and it reads no user
+    # and no system Git config: the address that Git gives the hook is already the final one, and a rewrite
+    # rule (`url.*.insteadOf`) must not change it again.
     env = reader.git_env({"GIT_ALLOW_PROTOCOL": "https:ssh:file", "GIT_SSH_COMMAND": "ssh -o BatchMode=yes",
                           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
     try:
+        version = reader.run_git(["--version"], env=env).stdout.decode("utf-8", "replace")
+        if git_too_old(version):
+            raise Unavailable("Git older than 2.32 cannot keep user configuration out of the tip call (%s)"
+                              % version.strip())
         with tempfile.TemporaryDirectory(prefix="codecheck-tip-") as neutral:
+            empty = os.path.join(neutral, "empty.git")
+            reader.run_git(["init", "-q", "--bare", empty], cwd=neutral, env=env)
             done = reader.run_git(["-c", "core.askPass=", "-c", "credential.helper=", "ls-remote", "--symref",
-                                   destination, "HEAD"], cwd=neutral, env=env, timeout=TIP_TIMEOUT)
+                                   destination, "HEAD"], cwd=neutral, git_dir=empty, env=env, timeout=TIP_TIMEOUT)
     except (reader.GitFailure, reader.GitMissing) as exc:
         raise Unavailable("the tip call did not answer: %s" % redact(str(exc)))
     name = oid = None
@@ -335,8 +352,8 @@ def cmd_pre_push(args, out, stdin):
         for chosen, entries in groups.items():
             if not commit_held(reader, common, chosen):
                 raise Unavailable("the clone does not hold commit %s that holds the checker; "
-                                  "run `git fetch %s refs/heads/%s` and push again"
-                                  % (chosen, fetch_from, default_name))
+                                  "run `git fetch %s %s` and push again"
+                                  % (chosen, fetch_from, shlex.quote("refs/heads/" + default_name)))
             request = {"kind": "push", "refs": entries, "default_head": tip, "environment": "mac",
                        "fetch_from": fetch_from, "run_id": run_id, "ruff_envs": os.path.join(common, "codecheck", "ruff")}
             result = run_checker(common, chosen, request, out)
@@ -346,10 +363,10 @@ def cmd_pre_push(args, out, stdin):
                 reasons.append(result["reason"])
     except Unavailable as exc:
         verdicts.append("NOT CHECKED")
-        reasons.append(str(exc))
+        reasons.append(redact(str(exc)))
     except Exception as exc:
         verdicts.append("NOT CHECKED")
-        reasons.append("the launcher failed: %s: %s" % (type(exc).__name__, exc))
+        reasons.append("the launcher failed: %s: %s" % (type(exc).__name__, redact(str(exc))))
     verdict = ("BLOCKED" if "BLOCKED" in verdicts else "NOT CHECKED" if "NOT CHECKED" in verdicts else "PASS")
     seconds = round(time.monotonic() - started, 2)
     append_run(common, run_id, verdict, files, seconds, out)
@@ -402,8 +419,8 @@ def cmd_install(args, out):
         reader, _digest = load_reader()
         if _hooks_path_set(os.getcwd()):
             out.write("install stopped: core.hooksPath is set, so Git would not run %s/hooks/pre-push. Add "
-                      "this line to the hook that core.hooksPath names:\n  python3 \"%s\" pre-push \"$@\"\n"
-                      % (common, os.path.join(common, "codecheck", "run")))
+                      "this line to the hook that core.hooksPath names:\n  python3 %s pre-push \"$@\"\n"
+                      % (common, shlex.quote(os.path.join(common, "codecheck", "run"))))
             return 1
         hook = os.path.join(common, "hooks", "pre-push")
         if os.path.exists(hook):
@@ -411,8 +428,8 @@ def cmd_install(args, out):
                 lines = handle.read().decode("utf-8", "replace").split("\n")
             if len(lines) < 2 or lines[1] != HOOK_MARKER:
                 out.write("install stopped: %s is not a managed hook and nothing was written. Add this line "
-                          "to it:\n  python3 \"%s\" pre-push \"$@\"\n"
-                          % (hook, os.path.join(common, "codecheck", "run")))
+                          "to it:\n  python3 %s pre-push \"$@\"\n"
+                          % (hook, shlex.quote(os.path.join(common, "codecheck", "run"))))
                 return 1
         name, head = local_default(reader, common)
         store = reader.ObjectStore(common)

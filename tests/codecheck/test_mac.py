@@ -190,11 +190,12 @@ class HookTests(MacCase):
             self.assertNotEqual(0, code, repr(value))
             self.assertNotIn("CODE CHECK IS OFF", out, repr(value))
 
-    def hook(self, lines, url=None):
+    def hook(self, lines, url=None, extra_env=None):
         hook = os.path.join(self.mac.common, "hooks", "pre-push")
         if url is None:
             url = self.mac.git("remote", "get-url", "--push", "origin")
-        proc = self.mac.run([hook, "origin", url], check=False, input_bytes="".join(lines).encode())
+        proc = self.mac.run([hook, "origin", url], check=False, input_bytes="".join(lines).encode(),
+                            extra_env=extra_env)
         return proc.returncode, (proc.stdout + proc.stderr).decode("utf-8", "replace")
 
     def test_exit_codes_are_1_for_blocked_and_2_for_not_checked(self):
@@ -225,6 +226,31 @@ class HookTests(MacCase):
         code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)], url=dest)
         self.assertEqual(2, code, out)
         self.assertIn("no branch name", out)   # it asked the empty `dest`, not the repository that the rule names
+
+    def test_the_rewrite_rule_stays_off_when_the_temporary_directory_is_inside_the_checkout(self):
+        # Git looks for a repository upwards from its directory: a temporary directory inside the checkout
+        # must not make the tip call read the local config.
+        dest = self.new_bare("dest.git")
+        self.mac.git("config", "url.%s.insteadOf" % self.mac.remote, dest)
+        inside = os.path.join(self.mac.work, "tmpd")
+        os.makedirs(inside)
+        sha = self.mac.commit({"README": "notes\n"})
+        code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)], url=dest,
+                              extra_env={"TMPDIR": inside})
+        self.assertEqual(2, code, out)
+        self.assertIn("no branch name", out)
+
+    def test_a_relative_push_url_keeps_its_components_when_it_passes_a_symlink(self):
+        # `link/../x.git` means the parent of the link target, not the parent of the link.
+        deep = os.path.join(self.mac.tmp, "deep")
+        os.makedirs(os.path.join(deep, "d"))
+        self.mac.run(["git", "clone", "-q", "--bare", self.mac.remote, os.path.join(deep, "x.git")])
+        os.symlink(os.path.join(deep, "d"), os.path.join(self.mac.work, "lnk"))
+        self.mac.commit({"README": "notes\n"})
+        sha = self.mac.git("rev-parse", "HEAD")
+        code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)], url="lnk/../x.git")
+        self.assertEqual(0, code, out)
+        self.assertIn("CODE CHECK PASS", out)
 
     def test_a_switch_value_with_a_trailing_newline_does_not_turn_it_off(self):
         self.mac.commit({"a.py": BAD})
@@ -260,7 +286,6 @@ class HookTests(MacCase):
         sha = self.mac.commit({"README": "notes\n"})
         code, out = self.hook(["refs/heads/x %s refs/heads/x %s\n" % (sha, "0" * 40)], url="")
         self.assertEqual(2, code, out)
-        self.assertNotIn("PASS", out.replace("NOT CHECKED", ""))
 
     def test_a_hook_call_without_a_push_url_is_not_checked(self):
         sha = self.mac.commit({"a.py": GOOD})

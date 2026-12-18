@@ -347,8 +347,8 @@ exists.
 Before a push the hook asks the push address (the one that Git gives the hook) for the head of its default
 branch, with one anonymous read-only call. That call ignores your user and system Git configuration, so
 `http.proxy`, a custom CA file or a `url.*.insteadOf` rule do not apply to it. Where the address cannot be reached
-without them, the result is `NOT CHECKED`, never `PASS`. Git older than 2.32 does not support this isolation and
-still reads the user configuration.
+without them, the result is `NOT CHECKED`, never `PASS`. With Git older than 2.32, which cannot keep the user
+configuration out of the call, the result is always `NOT CHECKED`.
 
 ## Scope
 

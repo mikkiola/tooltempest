@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import subprocess
+import shlex
 import sys
 import tempfile
 import time
@@ -246,7 +247,7 @@ def select_commits(reader, repo, request):
                     raise NotChecked("the checkout does not hold the previous head %s of %s" % (before, ref))
                 raise NotChecked("the clone does not hold the previous head %s of %s; "
                                  "run `git fetch %s %s` and push again"
-                                 % (before, ref, request.get("fetch_from") or "origin", ref))
+                                 % (before, ref, request.get("fetch_from") or "origin", shlex.quote(ref)))
             exclude.append(before)
         if after in ZERO_OID:
             continue  # a deleted ref adds no commit

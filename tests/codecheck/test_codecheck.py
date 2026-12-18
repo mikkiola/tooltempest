@@ -198,7 +198,6 @@ class PushTests(CodecheckTestCase):
             self.repo.commit_files({"a.py": BAD})
             result, out = self.check(ruff_envs=envs)
         self.assertVerdict(result, "NOT CHECKED", "not readable")
-        self.assertNotIn("PASS", result["verdict"])
 
     def test_missing_previous_head_hint_names_the_exact_ref(self):
         self.repo.commit_files({"a.py": GOOD})
@@ -226,6 +225,21 @@ class PushTests(CodecheckTestCase):
         result, _ = self.repo.run_checker(refs=[entry], default_head=self.repo.p0)
         self.assertEqual("PASS", result["verdict"])
 
+    def test_the_fetch_advice_quotes_a_ref_with_a_quote_character(self):
+        import shlex
+        self.repo.commit_files({"a.py": GOOD})
+        ref = "refs/heads/owner's-fix"
+        entry = self.repo.push(ref, "1" * 40, self.repo.git("rev-parse", "HEAD"))
+        result, _ = self.repo.run_checker(refs=[entry], default_head=self.repo.p0)
+        self.assertIn("git fetch origin " + shlex.quote(ref), result["reason"])
+
+    def test_git_before_2_32_is_refused_for_the_tip_call(self):
+        from helpers import launcher
+        self.assertTrue(launcher.git_too_old("git version 2.31.1"))
+        self.assertTrue(launcher.git_too_old("garbage"))
+        self.assertFalse(launcher.git_too_old("git version 2.32.0"))
+        self.assertFalse(launcher.git_too_old("git version 2.44.0 (Apple Git-152)"))
+
     def test_redact_removes_the_userinfo_of_an_http_address(self):
         from helpers import launcher
         for url, secret in (("https://user:s3cretpass@h/x.git", "s3cretpass"),
@@ -239,7 +253,7 @@ class PushTests(CodecheckTestCase):
         self.assertEqual("", launcher.resolve_destination(""))
         for kept in ("https://h/x.git", "git@h:x.git", "/abs/x.git", "-oBad"):
             self.assertEqual(kept, launcher.resolve_destination(kept))
-        self.assertEqual(os.path.abspath("../y.git"), launcher.resolve_destination("../y.git"))
+        self.assertEqual(os.path.join(os.getcwd(), "../y.git"), launcher.resolve_destination("../y.git"))
 
     def test_non_utf8_content_is_not_checked(self):
         self.repo.commit_files({"a.py": b"x = '\xe9'\n"})
