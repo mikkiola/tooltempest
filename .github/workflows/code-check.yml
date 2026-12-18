@@ -1,0 +1,90 @@
+name: Code check
+
+# SPEC.md R-04, R-11 (candidate). The same verdict as the Mac hook, shown on GitHub. It is informational:
+# `main` has no branch protection, it is not a required check, and this file changes no repository setting.
+# The judge step runs the launcher and the checker of the commit C, never the pushed commits' own checker.
+# The candidate step runs the checker of the pushed head with its own Ruff and adds to the verdict.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  code-check:
+    name: code check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Choose the checker commit C
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+        run: |
+          set -eu
+          tip="$(git rev-parse "refs/remotes/origin/$DEFAULT")"
+          if [ "$EVENT" = push ] && [ "$REF" = "refs/heads/$DEFAULT" ]; then
+            case "$BEFORE" in
+              0000000000000000000000000000000000000000) echo "NOT CHECKED: new default branch, no previous head gives a checker"; exit 2 ;;
+            esac
+            C="$BEFORE"
+          else
+            C="$tip"
+          fi
+          if ! git cat-file -e "$C:scripts/codecheck.py" 2>/dev/null; then
+            echo "NOT CHECKED: commit $C holds no scripts/codecheck.py"; exit 2
+          fi
+          echo "C=$C" >> "$GITHUB_ENV"
+          echo "CODE CHECK C $C"
+      - name: Judge (the checker of C)
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          runner="$RUNNER_TEMP/codecheck-runner"; mkdir -p "$runner"
+          git show "$C:scripts/codecheck_launch.py" > "$runner/codecheck_launch.py"
+          git show "$C:scripts/tooling_core/objects.py" > "$runner/objects.py"
+          version="$(git show "$C:scripts/codecheck.py" | sed -n 's/^RUFF_VERSION = "\(.*\)"$/\1/p')"
+          python3 -m venv "$RUNNER_TEMP/ruff-judge"
+          "$RUNNER_TEMP/ruff-judge/bin/pip" install -q "ruff==$version"
+          mkdir -p "$RUNNER_TEMP/envs-judge/$version/bin"
+          ln -s "$RUNNER_TEMP/ruff-judge/bin/ruff" "$RUNNER_TEMP/envs-judge/$version/bin/ruff"
+          if [ "$EVENT" = pull_request ]; then
+            python3 -B "$runner/codecheck_launch.py" ci --checker "$C" --ruff-envs "$RUNNER_TEMP/envs-judge" \
+              --base "$PR_BASE" --head "$PR_HEAD"
+          else
+            python3 -B "$runner/codecheck_launch.py" ci --checker "$C" --ruff-envs "$RUNNER_TEMP/envs-judge" \
+              --ref "$REF" --before "$BEFORE" --after "$AFTER" --default-branch "$DEFAULT"
+          fi
+      - name: Candidate (the checker of the pushed head, own Ruff)
+        if: always()
+        run: |
+          set -u
+          head="$(git rev-parse HEAD)"
+          if [ ! -f scripts/codecheck.py ]; then echo "CANDIDATE SKIP $head: no scripts/codecheck.py"; exit 0; fi
+          version="$(sed -n 's/^RUFF_VERSION = "\(.*\)"$/\1/p' scripts/codecheck.py)"
+          python3 -m venv "$RUNNER_TEMP/ruff-candidate"
+          "$RUNNER_TEMP/ruff-candidate/bin/pip" install -q "ruff==$version"
+          mkdir -p "$RUNNER_TEMP/envs-candidate/$version/bin"
+          ln -s "$RUNNER_TEMP/ruff-candidate/bin/ruff" "$RUNNER_TEMP/envs-candidate/$version/bin/ruff"
+          if CODECHECK_RUFF_ENVS="$RUNNER_TEMP/envs-candidate" python3 -B scripts/codecheck.py selftest; then
+            echo "CANDIDATE PASS $head ruff $version"
+          else
+            echo "CANDIDATE FAIL $head ruff $version"; exit 1
+          fi
