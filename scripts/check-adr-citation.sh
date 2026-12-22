@@ -20,6 +20,8 @@
 # files from the tree of the pushed tip of that update (`git grep` on the
 # commit), never from the working copy, so an unpublished draft cannot block
 # a push and a citation in the pushed tip always does.
+# Only plain files named like a document count: a directory, a submodule or a
+# symbolic link with such a name is skipped, and a link is not followed.
 # A deletion (local sha of all zeros) publishes no commit and is skipped.
 # When the input holds no publishing ref update (zero bytes, or only
 # deletions) there is nothing to check: the script reports N/A and exits 0.

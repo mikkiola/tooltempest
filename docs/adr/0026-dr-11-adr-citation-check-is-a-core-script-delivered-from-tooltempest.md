@@ -11,7 +11,7 @@ Status: Accepted by the Owner on 2026-12-22 (option A of the comparison of 2026-
 
 ## Decision
 
-ToolTempest holds the one implementation of DR-11: the script `scripts/check-adr-citation.sh` in the core component, listed in `MANIFEST.txt`. A consumer receives it through the existing materializer. The check keeps the behavior of the Archi-KG copy that reads document objects before `git grep` (see Context & Constraints) and adds two rules, in the last two bullets:
+ToolTempest holds the one implementation of DR-11: the script `scripts/check-adr-citation.sh` in the core component, listed in `MANIFEST.txt`. A consumer receives it through the existing materializer. The check keeps the behavior of the Archi-KG copy that reads document objects before `git grep` (see Context & Constraints) and adds two rules: the document-entry rule (fourth bullet) and the replacement-object rule (fifth bullet):
 
 - It reads the tip of each pushed ref from Git, never the working copy.
 - It reports N/A and exits 0 when the pre-push input holds no ref update or only deletions.
@@ -36,7 +36,7 @@ What a consumer must do (repin, call the script from its pre-push hook, remove i
 - Until a consumer repins and drops its copy, the copies in Brain, article-pipeline and Archi-KG stay as they are; Brain and article-pipeline keep the unreadable-object gap.
 - A consumer that pins a commit holding this file and still has its own `scripts/check-adr-citation.sh` gets `CONFLICT_UNMANAGED` from the materializer while its copy has other bytes or another executable bit; an identical copy is recorded.
 - The script is Bash and needs Git on the consumer's `PATH`.
-- A symbolic link named like a document is not followed, so a link to another file of the tree hides that file's citations from the check. The Archi-KG copy did not follow it either; it grepped the link text.
+- A symbolic link named like a document is not followed, so a link to another file of the tree hides that file's citations from the check.
 - The pattern `ADR-[0-9]+` is case-sensitive and matches no other form of a citation (`ADR 0007`, `adr-0007`). It is inherited from the copies and is a known limit.
 
 ## Confirmation & Revisit
