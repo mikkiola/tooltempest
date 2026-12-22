@@ -5,7 +5,7 @@ Status: Accepted by the Owner on 2026-12-22 (option A of the comparison of 2026-
 ## Context & Constraints
 
 - DR-11 (`docs/tooltempest/universal-rules.md`) forbids a citation of an ADR by number in `docs/ARCHITECTURE.md`, `docs/ROADMAP.md` and `docs/CONSTITUTION.md`, and allows it in `docs/BACKLOG.md`. At `ea41b30` ToolTempest holds the rule text and no implementation (`git grep -l check-adr-citation ea41b30` prints nothing).
-- Brain, article-pipeline and Archi-KG each carry their own `scripts/check-adr-citation.sh` and its test. The copies differ: Archi-KG `d13c6e9` reads every document object of the pushed tip before `git grep`, because `git grep` exits 1, the status of "no match", also when an object cannot be read. Brain `fa0c8f1` and article-pipeline `5261c24` lack that read (`git show <commit>:scripts/check-adr-citation.sh | grep -c cat-file` prints 0 in each repository; the article-pipeline copy was not run against the failing case).
+- Brain, article-pipeline and Archi-KG each carry their own `scripts/check-adr-citation.sh` and its test. The copies differ: Archi-KG `d13c6e9` reads every document object of the pushed tip before `git grep`, because `git grep` exits 1, the status of "no match", also when an object cannot be read. Brain `fa0c8f1` and article-pipeline `5261c24` lack that read (`git show <commit>:scripts/check-adr-citation.sh | grep -c cat-file` prints 0 in each repository). Run against the delivered test, the article-pipeline copy fails the tests for an unreadable document object, a local replacement object and a directory named like a document; the Archi-KG copy fails the last two.
 - ADR-0015 and ADR-0017 deliver `scripts/` and `schemas/` (the core component) to a consumer from a pinned commit through `scripts/tooling.py materialize`, with `MANIFEST.txt` as the file list. Hooks make no network call (ADR-0017). ADR-0025 rejected a copy of a checker in each repository because copies and versions drift and one input gets different verdicts.
 - Reuse check (WR-8): `docops.py` evaluates `SPEC_STRUCTURE` and `DOC_IMPACT_ASSESSMENT` and does not evaluate DR-11; not verified beyond `scripts/docops_core/checks.py`, the one file read in full. `scripts/evidence.py`, `scripts/codecheck.py` and `scripts/check_mutable_reads.py` are existing self-contained core scripts that set the pattern.
 
@@ -17,7 +17,7 @@ ToolTempest holds the one implementation of DR-11: the script `scripts/check-adr
 - It reports N/A and exits 0 when the pre-push input holds no ref update or only deletions.
 - A read error exits 2 and blocks: unreadable input, a line of the input without a ref or a SHA field or with extra fields or a non-hexadecimal local SHA, an unknown commit, an unreadable document object, a `git grep` status above 1. The text that Git writes to stderr is not a criterion.
 - It checks exactly the three documents of DR-11, as files of the tip, and exempts `docs/BACKLOG.md`. A directory, a submodule or a symbolic link with such a name is not the document, and a link is not followed.
-- It ignores local replacement objects (`git replace`). This follows from the Owner's criterion that the final state of each pushed ref is checked: a replacement lives in the sender's `refs/replace` and a push sends the commit objects (not verified against a real receiver). The Owner approved this rule in the project thread on 2026-12-22.
+- It ignores local replacement objects (`git replace`). This follows from the Owner's criterion that the final state of each pushed ref is checked: a replacement lives in the sender's `refs/replace`, and a push to a bare repository delivered the citing commit and no `refs/replace` ref (`git push`, `--all` and `--tags`; `--mirror` was not tried). The Owner approved this rule in the project thread on 2026-12-22.
 
 DR-11 stays the rule; the script is its implementation. Its test is `scripts/test_adr_citation_check.py`, delivered with the script and run in ToolTempest by the existing `distribution` CI job. It drops the hook test of the Archi-KG source, because the hook is not delivered, and adds scenarios for the criteria of the Owner's task. Nothing else changes: no schema, lock, receipt or manifest format.
 
@@ -36,7 +36,7 @@ What a consumer must do (repin, call the script from its pre-push hook, remove i
 - Until a consumer repins and drops its copy, the copies in Brain, article-pipeline and Archi-KG stay as they are; Brain and article-pipeline keep the unreadable-object gap.
 - A consumer that pins a commit holding this file and still has its own `scripts/check-adr-citation.sh` gets `CONFLICT_UNMANAGED` from the materializer while its copy has other bytes or another executable bit; an identical copy is recorded.
 - The script is Bash and needs Git on the consumer's `PATH`.
-- A symbolic link named like a document is not followed, so a link to another file of the tree hides that file's citations from the check.
+- A symbolic link named like a document is not followed, so a link to another file of the tree hides that file's citations from the check. `git ls-tree -r origin/main | awk '$1=="120000"' | wc -l` printed 0 in ToolTempest, Brain, Archi-KG, article-pipeline and Radar on 2026-12-22, so the limit has no instance; failing the check on such a link is the alternative if one appears.
 - The pattern `ADR-[0-9]+` is case-sensitive and matches no other form of a citation (`ADR 0007`, `adr-0007`). It is inherited from the copies and is a known limit.
 
 ## Confirmation & Revisit
@@ -48,8 +48,11 @@ Evidence is labelled with its command. Each item ran on the tree that adds this 
 - The same command with `scripts/check-adr-citation.sh` replaced by `git -C <brain> show fa0c8f1:scripts/check-adr-citation.sh` fails two tests in `scripts/test_adr_citation_check.py`: the one for an unreadable document object and the one for a local replacement object. Each prints OK and exits 0 where the test expects 2 or 1.
 - The same command with the script of `dcac369` (`git show dcac369:scripts/check-adr-citation.sh`) fails `test_a_directory_with_the_name_of_a_document_is_not_the_document`: the script blocks and exits 1 where the test expects 0.
 - `python3 scripts/check_manifest.py` exits 0 with the script and its test listed.
+- The workflow `ToolTempest checks` (`gh run view 51076258002`) ran the six jobs, the `distribution` job among them, on `c3f9e2e` on `main` and all succeeded.
 
-Revisit when a consumer needs a check that DocOps would run in the same hook call, when a citation form beyond `ADR-<number>` has to be caught, or when DR-11 changes.
+The repository holds no `docs/adr/ADR-INDEX.md` (`ls docs/adr` lists none), so DR-12 asks for no index update; ADR-0026 is named in `README.md`.
+
+Revisit when a symbolic link named like a document appears in a repository, when a consumer needs a check that DocOps would run in the same hook call, when a citation form beyond `ADR-<number>` has to be caught, or when DR-11 changes.
 
 ## Source
 
