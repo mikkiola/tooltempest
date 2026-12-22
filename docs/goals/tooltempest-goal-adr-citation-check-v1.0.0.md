@@ -14,7 +14,7 @@ The pre-push ADR-citation check of DR-11 exists once, in ToolTempest, and consum
 
 | ID | Requirement | How it is checked |
 | --- | --- | --- |
-| R-01 | Only the final state of each pushed ref is checked, never the working copy. | `tests/distribution/test_adr_citation_check.py`: a clean tip passes after a citing parent; a citation fixed only in the working copy still blocks. |
+| R-01 | Only the final state of each pushed ref is checked, never the working copy. | `scripts/test_adr_citation_check.py`: a clean tip passes after a citing parent; a citation fixed only in the working copy still blocks. |
 | R-02 | Local drafts do not matter. | The same file: an uncommitted citation does not block a clean tip. |
 | R-03 | No ref update, or only deletions: N/A, exit 0. | The same file: empty input and deletion-only input, both hash lengths. |
 | R-04 | A read error exits 2 and blocks: unreadable input, unknown commit, unreadable document object, `git grep` error. A stderr warning alone is not an error. | The same file, one test for each case; the unreadable-object test fails against Brain `fa0c8f1`. |

@@ -1,4 +1,4 @@
-"""`scripts/check-adr-citation.sh`, the shared implementation of DR-11 (ADR-0026).
+"""Tests of `scripts/check-adr-citation.sh`, the shared implementation of DR-11 (ADR-0026).
 
 Each test builds a disposable Git repository with an isolated environment, runs the script from the
 checkout under test against it, and never pushes, never uses the network and never touches the real
@@ -14,9 +14,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dist_helpers import REPO_ROOT
-
-SCRIPT = REPO_ROOT / "scripts" / "check-adr-citation.sh"
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "check-adr-citation.sh"
 ZERO = "0" * 40
 CLEAN = "The decision is described in prose.\n"
 CITING = "The decision is described in ADR-0007.\n"
@@ -167,6 +166,18 @@ class AdrCitationCheckTests(unittest.TestCase):
         done = self.run_check(self.update(sha), env=env)
         self.assertEqual(done.returncode, 0, self.out(done))
         self.assertIn("harmless", done.stderr)
+
+    def test_a_local_replacement_object_does_not_hide_a_pushed_citation(self):
+        # `git replace` is local: the receiver sees the real commit. The script must read it too.
+        self.write_doc("ROADMAP.md", CITING)
+        citing = self.commit("cites")
+        self.git("checkout", "--quiet", "-b", "clean", "HEAD")
+        self.write_doc("ROADMAP.md", CLEAN)
+        clean = self.commit("clean")
+        self.git("replace", citing, clean)
+        done = self.run_check(self.update(citing))
+        self.assertEqual(done.returncode, 1, self.out(done))
+        self.assertIn("ADR-0007", done.stdout)
 
     # 5. The documents and the exemption of DR-11.
     def test_a_citation_in_each_checked_document_blocks(self):

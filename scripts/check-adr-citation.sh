@@ -11,6 +11,8 @@
 # Archi-KG d13c6e9 introduced: the documents of the tip are read before
 # `git grep`, because `git grep` exits 1 (no match) also when a document
 # object cannot be read. Do not drop that block.
+# A second deviation: local replacement objects (`git replace`) are ignored, because
+# the receiver does not see them. Do not drop that line either.
 #
 # Input: Git's pre-push standard input, one line per ref update:
 #   <local ref> <local sha> <remote ref> <remote sha>
@@ -30,6 +32,9 @@
 # there (manual edit, migration from BACKLOG.md) -- same "protect the
 # invariant, not the writing process" design as the source project.
 set -euo pipefail
+
+# The receiver reads the real objects of the pushed commit, never a local `refs/replace` substitute.
+export GIT_NO_REPLACE_OBJECTS=1
 
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$REPO_ROOT"

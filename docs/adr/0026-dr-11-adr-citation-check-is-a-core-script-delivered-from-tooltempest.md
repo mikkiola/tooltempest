@@ -11,16 +11,17 @@ Status: Accepted by the Owner on 2026-12-22 (option A of the comparison of 2026-
 
 ## Decision
 
-ToolTempest holds the one implementation of DR-11: the script `scripts/check-adr-citation.sh` in the core component, listed in `MANIFEST.txt`. A consumer receives it through the existing materializer. The check keeps the behavior of Archi-KG `d13c6e9`:
+ToolTempest holds the one implementation of DR-11: the script `scripts/check-adr-citation.sh` in the core component, listed in `MANIFEST.txt`. A consumer receives it through the existing materializer. The check keeps the behavior of the Archi-KG copy that reads document objects before `git grep` (see Context & Constraints) and adds one rule:
 
 - It reads the tip of each pushed ref from Git, never the working copy.
 - It reports N/A and exits 0 when the pre-push input holds no ref update or only deletions.
 - A read error exits 2 and blocks: unreadable or malformed input, an unknown commit, an unreadable document object, a `git grep` status above 1. The text that Git writes to stderr is not a criterion.
 - It checks exactly the three documents of DR-11 and exempts `docs/BACKLOG.md`.
+- It ignores local replacement objects (`git replace`). This follows from the Owner's criterion that the final state of each pushed ref is checked: a replacement lives in the sender's `refs/replace` and a push sends the commit objects (not verified against a real receiver). It is the one deviation from the Archi-KG copy in the script; the Owner has not been asked about this rule separately.
 
-DR-11 stays the rule; the script is its implementation. Its test is `tests/distribution/test_adr_citation_check.py`, which runs in the existing `distribution` CI job and is not delivered to consumers. Nothing else changes: no schema, lock, receipt or manifest format.
+DR-11 stays the rule; the script is its implementation. Its test is `scripts/test_adr_citation_check.py`, delivered with the script and run in ToolTempest by the existing `distribution` CI job. It drops the hook test of the Archi-KG source (the hook is not delivered) and adds scenarios for the criteria of the Owner's task: every updated ref, a `git grep` error, a stderr warning alone, and a local replacement object. Nothing else changes: no schema, lock, receipt or manifest format.
 
-What a consumer must do (repin, call the script from its pre-push hook, remove its local copy; the materializer plans such a file as `CONFLICT_UNMANAGED` and refuses, `docs/tooltempest/consumer-contract.md`) is outside this record. Each consumer does it as a separate task with the repin evidence of `docs/tooltempest/consumer-contract.md`.
+What a consumer must do (repin, call the script from its pre-push hook, remove its local copy; for an unmanaged file with other bytes or another executable bit at the same path the materializer plans `CONFLICT_UNMANAGED` and refuses, `docs/tooltempest/consumer-contract.md`) is outside this record. Each consumer does it as a separate task with the repin evidence of `docs/tooltempest/consumer-contract.md`.
 
 ## Alternatives & Rationale
 
@@ -28,13 +29,12 @@ What a consumer must do (repin, call the script from its pre-push hook, remove i
 |---|---|
 | A new check inside `docops.py` | It changes the result schema and the shared checker for one rule: a wider change with a higher risk. It stays possible later. |
 | Keep three copies and patch Brain and article-pipeline | The copies keep diverging; ADR-0025 rejected the same pattern for the code check. |
-| Ship the test to consumers with the script | The test needs a consumer's hook to be meaningful there, and no other core script ships its suite. |
 
 ## Consequences
 
 - One source for fixes and tests. A consumer gets a changed script only through an explicit repin.
 - Until a consumer repins and drops its copy, the copies in Brain, article-pipeline and Archi-KG stay as they are; Brain and article-pipeline keep the unreadable-object gap.
-- A consumer that pins a commit holding this file and still has its own `scripts/check-adr-citation.sh` gets `CONFLICT_UNMANAGED` from the materializer until it removes the copy.
+- A consumer that pins a commit holding this file and still has its own `scripts/check-adr-citation.sh` gets `CONFLICT_UNMANAGED` from the materializer while its copy has other bytes or another executable bit; an identical copy is recorded.
 - The script is Bash and needs Git on the consumer's `PATH`.
 - The pattern `ADR-[0-9]+` is case-sensitive and matches no other form of a citation (`ADR 0007`, `adr-0007`). It is inherited from the copies and is a known limit.
 
@@ -42,9 +42,10 @@ What a consumer must do (repin, call the script from its pre-push hook, remove i
 
 Evidence is labelled with its command and the tree it ran on; the tree is the one that adds this record, on top of `ea41b30`.
 
-- `python3 -B -m unittest discover -s tests/distribution -t tests/distribution -p test_adr_citation_check.py` exits 0 with the system `bash` of macOS (3.2.57), and the same command is part of the CI job `distribution`.
-- The regression test `test_unreadable_document_object_fails_closed` fails when `scripts/check-adr-citation.sh` is replaced by `git -C <brain> show fa0c8f1:scripts/check-adr-citation.sh` (the script prints OK and exits 0 where the test expects exit 2), and passes with the delivered script.
-- `python3 scripts/check_manifest.py` exits 0 with the script listed.
+- `python3 -B -m unittest scripts.test_adr_citation_check`, run from the repository root, exits 0 with the system `bash` of macOS (3.2.57). The CI job `distribution` runs the same class through `tests/distribution/test_delivered_adr_citation_check.py`.
+- The same command in a directory that holds only the two delivered files and an empty Git repository exits 0, which shows that the test needs nothing else from ToolTempest.
+- The same command with `scripts/check-adr-citation.sh` replaced by `git -C <brain> show fa0c8f1:scripts/check-adr-citation.sh` fails two tests in `scripts/test_adr_citation_check.py`: the one for an unreadable document object and the one for a local replacement object. Each prints OK and exits 0 where the test expects 2 or 1.
+- `python3 scripts/check_manifest.py` exits 0 with the script and its test listed.
 
 Revisit when a consumer needs a check that DocOps would run in the same hook call, when a citation form beyond `ADR-<number>` has to be caught, or when DR-11 changes.
 
