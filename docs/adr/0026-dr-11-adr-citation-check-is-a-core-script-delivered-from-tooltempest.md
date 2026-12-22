@@ -17,7 +17,7 @@ ToolTempest holds the one implementation of DR-11: the script `scripts/check-adr
 - It reports N/A and exits 0 when the pre-push input holds no ref update or only deletions.
 - A read error exits 2 and blocks: unreadable or malformed input, an unknown commit, an unreadable document object, a `git grep` status above 1. The text that Git writes to stderr is not a criterion.
 - It checks exactly the three documents of DR-11 and exempts `docs/BACKLOG.md`.
-- It ignores local replacement objects (`git replace`). This follows from the Owner's criterion that the final state of each pushed ref is checked: a replacement lives in the sender's `refs/replace` and a push sends the commit objects (not verified against a real receiver). It is the one deviation from the Archi-KG copy in the script; the Owner has not been asked about this rule separately.
+- It ignores local replacement objects (`git replace`). This follows from the Owner's criterion that the final state of each pushed ref is checked: a replacement lives in the sender's `refs/replace` and a push sends the commit objects (not verified against a real receiver). It is the one deviation from the Archi-KG copy in the script; the Owner approved it in the project thread on 2026-12-22.
 
 DR-11 stays the rule; the script is its implementation. Its test is `scripts/test_adr_citation_check.py`, delivered with the script and run in ToolTempest by the existing `distribution` CI job. It drops the hook test of the Archi-KG source (the hook is not delivered) and adds scenarios for the criteria of the Owner's task: every updated ref, a `git grep` error, a stderr warning alone, and a local replacement object. Nothing else changes: no schema, lock, receipt or manifest format.
 
