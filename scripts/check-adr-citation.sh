@@ -69,19 +69,30 @@ while read -r local_ref local_sha remote_ref remote_sha extra || [ -n "${local_r
   # `git grep` exits 1 for "no match" and also when an object cannot be read,
   # so it cannot tell the two apart. Read every target document of the tip
   # first; a document that is listed but cannot be read is a failure to check.
-  if ! entries="$(git ls-tree -r "$local_sha" -- "${target_docs[@]}")"; then
+  # Only the exact entries of the three paths count, and only files: a
+  # directory, a submodule or a symbolic link with the name of a document is not
+  # the document.
+  if ! entries="$(git ls-tree "$local_sha" -- "${target_docs[@]}")"; then
     echo "FAIL: cannot list the documents of ${local_ref} at ${local_sha}."
     exit 2
   fi
-  while read -r _ _ oid _; do
+  files=()
+  while read -r mode type oid path; do
     [ -n "$oid" ] || continue
+    case "$type:$mode" in
+      blob:120000) continue ;;   # a symbolic link is not followed
+      blob:*) ;;
+      *) continue ;;             # a directory or a submodule
+    esac
     if ! git cat-file blob "$oid" >/dev/null; then
       echo "FAIL: cannot read a document object of ${local_ref} at ${local_sha}."
       exit 2
     fi
+    files+=("$path")
   done <<< "$entries"
+  [ "${#files[@]}" -gt 0 ] || continue
   rc=0
-  git grep -n -E 'ADR-[0-9]+' "$local_sha" -- "${target_docs[@]}" || rc=$?
+  git grep -n -E 'ADR-[0-9]+' "$local_sha" -- "${files[@]}" || rc=$?
   case "$rc" in
     0) found=1; echo "(above: ${local_ref} at ${local_sha})" ;;
     1) ;;

@@ -191,6 +191,20 @@ class AdrCitationCheckTests(unittest.TestCase):
                 self.write_doc(name, CLEAN)
                 self.commit("clean " + name)
 
+    def test_a_directory_with_the_name_of_a_document_is_not_the_document(self):
+        (self.root / "docs" / "ROADMAP.md").mkdir()
+        (self.root / "docs" / "ROADMAP.md" / "notes.md").write_text(CITING)
+        sha = self.commit()
+        done = self.run_check(self.update(sha))
+        self.assertEqual(done.returncode, 0, self.out(done))
+        self.assertIn("OK", done.stdout)
+
+    def test_a_symbolic_link_with_the_name_of_a_document_is_not_the_document(self):
+        (self.root / "docs" / "ROADMAP.md").symlink_to("ADR-0007-target")  # the link text is a citation
+        sha = self.commit()
+        done = self.run_check(self.update(sha))
+        self.assertEqual(done.returncode, 0, self.out(done))
+
     def test_backlog_may_cite_an_adr(self):
         self.write_doc("BACKLOG.md", CITING)
         sha = self.commit()
