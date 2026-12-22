@@ -1,9 +1,9 @@
 # ToolTempest: task goal, one shared ADR-citation check (DR-11)
 
 **Version:** 1.0.0
-**Status:** Draft. The Owner has not approved it.
+**Status:** The Owner approved the requirements of this draft on 2026-12-22 in the project thread. Approval confirms the requirements of this task. It does not mean that anything is published.
 **Date:** 2026-12-22
-**Russian source of the approved text:** none yet. This English draft follows the Owner's task text of 2026-12-22 and needs the Owner's approval of a Russian text (SP-17).
+**Russian source of the approved text:** the Owner's task text of 2026-12-22 in the project thread (a message that the repository does not hold: not verified here). No separate Russian text of this file exists.
 **Serves goals of the registry:** none. The Owner has not linked a goal.
 
 ## Goal

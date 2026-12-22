@@ -1,6 +1,6 @@
 # ADR-0026: The DR-11 ADR-Citation Check Is One Core Script, Delivered from ToolTempest
 
-Status: Proposed, 2026-12-22. The Owner's confirmation of this decision (option A of the comparison of 2026-12-22) is pending. This record changes no consumer and supersedes no ADR.
+Status: Accepted by the Owner on 2026-12-22 (option A of the comparison of 2026-12-22, confirmed in the project thread). This record changes no consumer and supersedes no ADR.
 
 ## Context & Constraints
 
