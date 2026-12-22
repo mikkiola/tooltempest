@@ -173,7 +173,7 @@ allow() {
     docs/tooltempest/|docs/tooltempest/*|scripts/docops.py|scripts/docops_core/|scripts/docops_core/*|scripts/tooling.py|scripts/tooling_core/|scripts/tooling_core/*) return 0;;
     schemas/docops-*.schema.json|schemas/tooling-*.schema.json) return 0;;
     schemas/|scripts/check_manifest.py) return 0;;   # the two entries added by the Owner
-    scripts/tt_pin_check.py|scripts/check_mutable_reads.py|scripts/worktree_cleanup.sh|scripts/evidence.py|scripts/codecheck.py|scripts/codecheck_launch.py) return 0;;   # installed payload files added since
+    scripts/tt_pin_check.py|scripts/check_mutable_reads.py|scripts/worktree_cleanup.sh|scripts/evidence.py|scripts/codecheck.py|scripts/codecheck_launch.py|scripts/check-adr-citation.sh) return 0;;   # installed payload files added since
   esac
   return 1
 }
