@@ -8,10 +8,10 @@ allowed-tools: Read, Write, Edit, Bash(git rev-parse --show-toplevel)
 
 ## CRITICAL MODEL/AUTH RESTRICTION
 
-Run this skill on Sonnet 5.5, authenticated through the existing claude.ai
+Run this skill on Sonnet 5.6, authenticated through the existing claude.ai
 Pro-subscription OAuth login.
 
-- Sonnet 5.5 is the default model. You MUST NOT run this skill on a model
+- Sonnet 5.6 is the default model. You MUST NOT run this skill on a model
   below Sonnet, such as Haiku.
 - You MUST NOT switch to Opus, Fable, Mythos, or any other model that costs
   more than Sonnet on your own. Switch only with the user's permission, in
