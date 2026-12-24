@@ -9,6 +9,7 @@ schemas/docops-policy.schema.json
 schemas/docops-result.schema.json
 schemas/tooling-receipt.schema.json
 schemas/tooling-result.schema.json
+scripts/check-adr-citation.sh
 scripts/check_manifest.py
 scripts/check_mutable_reads.py
 scripts/codecheck.py
@@ -22,6 +23,7 @@ scripts/docops_core/impact.py
 scripts/docops_core/policy.py
 scripts/docops_core/specparse.py
 scripts/evidence.py
+scripts/test_adr_citation_check.py
 scripts/tooling.py
 scripts/tooling_core/__init__.py
 scripts/tooling_core/cli.py

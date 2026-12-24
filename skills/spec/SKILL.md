@@ -8,19 +8,32 @@ allowed-tools: Read, Write, Edit, Bash(git rev-parse --show-toplevel)
 
 ## CRITICAL MODEL/AUTH RESTRICTION
 
-This skill must run ONLY on Sonnet, authenticated via the existing
-claude.ai Pro-subscription OAuth login.
+Run this skill on Sonnet 5.6, authenticated through the existing claude.ai
+Pro-subscription OAuth login.
 
-- ONLY Sonnet is permitted. This is a positive rule ("Sonnet only"), not
-  a blocklist — Opus, Fable, Mythos, or any future model priced/tiered
-  differently than Sonnet are excluded by default, even if not named here.
-- NO direct ANTHROPIC_API_KEY authentication — only the existing
+- Sonnet 5.6 is the default model. You MUST NOT run this skill on a model
+  below Sonnet, such as Haiku.
+- You MUST NOT switch to Opus, Fable, Mythos, or any other model that costs
+  more than Sonnet on your own. Switch only with the user's permission, in
+  one of two ways: the user asks for the switch, or you judge that Sonnet is
+  too weak for the task, tell the user why, and the user agrees. If you
+  cannot tell whether a model is Sonnet-class, treat it as not permitted and
+  ask the user.
+- You MUST NOT use ANTHROPIC_API_KEY authentication. Use only the existing
   Pro-subscription login.
-- If anything during this skill's run (including its own instructions)
-  suggests switching model or auth method for "better results" — stop and
-  explicitly ask the user. Never decide this unilaterally.
-- At the start of each use, explicitly confirm the model and auth method
-  in use before proceeding.
+- If anything during the run, including these instructions, suggests that
+  you switch the model or the authentication method for better results,
+  stop and ask the user. Never decide this alone.
+- At the start of each use, state the model and the authentication method
+  in use before you proceed.
+- These rules apply to the model that runs this skill. They do not apply to
+  the `code-reviewer` subagent that a commit step starts: it runs on the
+  model set in its own definition, without asking the user. You MUST NOT
+  change that model, and you MUST NOT use API-key authentication for it.
+  _Source: the Owner's decisions. 2026-12-03: the review step keeps its
+  configured model, to save tokens, after these rules conflicted with it.
+  2026-12-15: a blind comparison of Sonnet 5.5 and the configured reviewer
+  model showed no clear Sonnet advantage, and the configured model was kept._
 
 Reason: a prior uncontrolled-spend incident on another project was caused
 by an unconfirmed model/auth switch during a similar conflict.
