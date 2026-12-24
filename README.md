@@ -320,10 +320,11 @@ consumer. This restates "Usage today" above as a linear sequence; for
 
 ## Code check
 
-The code check blocks a push of Python code that Python rejects at parse time or that fails when it runs. It
-uses [Ruff](https://github.com/astral-sh/ruff) 0.17.7 (MIT license) with a fixed list of blocking rules and no
-AI. The check is mandatory in a repository where it is installed: a push that fails it does not go out, and a
-push that the check cannot judge (the result is `NOT CHECKED`) does not go out either.
+The code check blocks a push of Python code that Python rejects at parse time or that fails when it runs. It uses
+[Ruff](https://github.com/astral-sh/ruff) 0.17.7 (MIT license) with a fixed list of blocking rules and no AI. A `PASS`
+does not mean that the code runs: for example, a call with a wrong number of arguments passes. The check is mandatory
+in a repository where it is installed: a push that fails it does not go out, and a push that the check cannot judge
+(the result is `NOT CHECKED`) does not go out either.
 
 Source: `scripts/codecheck.py` (the checker) and `scripts/codecheck_launch.py` (the launcher). The launcher
 runs the checker from the commit of the remote default branch, never from the work tree or the pushed
@@ -352,7 +353,8 @@ python3 "$(git rev-parse --path-format=absolute --git-common-dir)/codecheck/run"
 included, and the task commits. A finding that the base version of a file already holds, or one that a task commit
 holds and the work tree lost, or holds in a file that does not differ from the merge base, gives exit 3: do not fix
 it, ask the Owner. Two findings are the same when the rule and the message are the same and the line is unchanged.
-With `--session`, the fourth counted run with breakage and a changed work tree gives exit 3. Exit 1 can also print
+With `--session`, the fourth counted run with breakage and a changed work tree gives exit 3, and so does the first
+run with breakage whose count cannot be kept (unreadable, damaged, or not writable). Exit 1 can also print
 `ASK THE OWNER` lines: fix only the `BLOCKED` lines and never those. Exit 4 (a hint or a due proposal) belongs to the
 experiment E-01 to E-04 and is not produced yet. `changed` reports `NOT CHECKED` when the managed hook is missing,
 changed, not executable or bypassed by `core.hooksPath`. `python3 -B tests/codecheck/acceptance.py R-09` exits 0
@@ -365,8 +367,8 @@ exists.
 
 The hook makes no network call and reads no address. It takes the checker from the local copy of the remote
 default branch (`refs/remotes/origin/HEAD`; for a push to that branch, from the previous head), so run
-`git fetch origin` now and then: the copy can be behind, and then Mac and GitHub can give different verdicts
-once. GitHub protects nothing here: `main` has no branch protection, so the local hook is the only
+`git fetch origin` now and then: while the copy is behind, Mac and GitHub can judge a push by different
+checkers. GitHub protects nothing here: `main` has no branch protection, so the local hook is the only
 blocking barrier and a GitHub check only shows a red mark afterwards. A push ends `NOT CHECKED`, never
 `PASS`, when the local default branch is unknown or its commit is missing, when the previous head of a pushed ref is missing, when Git gives the
 hook no refs, and when the hook starts in another repository than the one that installed it. Turn the check

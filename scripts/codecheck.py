@@ -541,20 +541,21 @@ def _attempt_path(directory, key):
 def _count_attempt(directory, key, digest):
     """Store the attempt of this key. A run with the stored hash adds nothing.
 
-    Returns (count, None), or (count, the error) when the new count could not be stored: the count of this
-    run stands either way.
+    Returns (count, None), or (count or None, the error) when the count cannot be kept: the stored count
+    cannot be read, is damaged, or the new count cannot be stored.
     """
     path = _attempt_path(directory, key)
-    stored = {}
     try:
         with open(path, "r", encoding="utf-8") as handle:
             stored = json.load(handle)
-    except (OSError, ValueError):
-        stored = {}
-    if not isinstance(stored, dict):
-        stored = {}
-    count = stored.get("count", 0) if isinstance(stored.get("count", 0), int) else 0
-    if stored.get("hash") != digest:
+    except FileNotFoundError:
+        stored = {"hash": None, "count": 0}
+    except (OSError, ValueError) as exc:
+        return None, exc
+    if not isinstance(stored, dict) or "hash" not in stored or type(stored.get("count")) is not int:
+        return None, "the stored count is damaged: %s" % path
+    count = stored["count"]
+    if stored["hash"] != digest:
         count += 1
         try:
             os.makedirs(directory, exist_ok=True)
@@ -634,11 +635,14 @@ def changed_check(store, reader, request, out):
         if key and directory:
             attempts, error = _count_attempt(directory, key, digest.hexdigest())
             if error:
-                out.write("WARNING: the attempt count was not stored: %s\n" % error)
-            out.write("CODE CHECK attempt %d of %d\n" % (attempts, ATTEMPTS_LIMIT))
-            if attempts >= ATTEMPTS_LIMIT:
-                out.write("ASK THE OWNER: %d counted runs with breakage; stop and ask\n" % attempts)
+                out.write("ASK THE OWNER: the attempt count cannot be kept (%s); stop the automatic fixing "
+                          "and ask\n" % error)
                 code = 3
+            else:
+                out.write("CODE CHECK attempt %d of %d\n" % (attempts, ATTEMPTS_LIMIT))
+                if attempts >= ATTEMPTS_LIMIT:
+                    out.write("ASK THE OWNER: %d counted runs with breakage; stop and ask\n" % attempts)
+                    code = 3
     else:
         code = 3 if (old or ask) else 0
         if key and directory and not count:

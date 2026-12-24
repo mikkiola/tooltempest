@@ -5,15 +5,20 @@ in its work tree, and the checker comes from a separate ToolTempest repository n
 """
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
-from helpers import BAD, GOOD, REPO_ROOT, MacRepo  # noqa: E402
+from acc_rows_c import r12  # noqa: E402
+from helpers import BAD, GOOD, REPO_ROOT, MacRepo, checker, clean_env  # noqa: E402
 
 RUN = os.path.join(".git", "codecheck", "run")
 SKILL = REPO_ROOT / "skills" / "verify" / "SKILL.md"
@@ -294,27 +299,47 @@ class ChangedTests(unittest.TestCase):
         self.assertEqual(3, code, out)
         self.assertIn("a task commit holds this finding", out)
 
-    def test_an_unwritable_attempt_count_keeps_the_exit_code_of_the_breakage(self):
+    def assert_stops_for_an_uncontrolled_count(self, key):
+        """The count cannot be kept, so the run asks the Owner at once and says why."""
+        code, out = self.changed("--session", key)
+        self.assertEqual(3, code, out)
+        self.assertIn("ASK THE OWNER: the attempt count cannot be kept", out)
+        self.assertIn("stop the automatic fixing", out)
+        self.assertIn("BLOCKED work-tree a.py", out)
+
+    def key_path(self, key):
+        os.makedirs(self.attempts_dir(), exist_ok=True)
+        return os.path.join(self.attempts_dir(), hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".json")
+
+    def test_an_unwritable_attempt_store_asks_the_owner_at_the_first_attempt(self):
         self.installed()
         self.mac.write_files({"a.py": BAD})
         with open(self.attempts_dir(), "w") as handle:        # a file where the directory must be
             handle.write("x")
-        code, out = self.changed("--session", "k3")
-        self.assertEqual(1, code, out)
-        self.assertIn("WARNING:", out)
+        self.assert_stops_for_an_uncontrolled_count("k3")
 
-    def test_a_count_that_cannot_be_stored_still_asks_at_the_fourth_attempt(self):
+    def test_a_damaged_stored_count_asks_the_owner(self):
         self.installed()
-        for number in (1, 2, 3):
-            self.mac.write_files({"a.py": "print(b%d)\n" % number})
-            self.assertEqual(1, self.changed("--session", "k4")[0])
-        os.chmod(self.attempts_dir(), 0o500)                   # readable, not writable
-        self.addCleanup(os.chmod, self.attempts_dir(), 0o700)
-        for number in (4, 5):
-            self.mac.write_files({"a.py": "print(b%d)\n" % number})
-            code, out = self.changed("--session", "k4")
-            self.assertEqual(3, code, out)
-            self.assertIn("WARNING:", out)
+        self.mac.write_files({"a.py": BAD})
+        for damaged in ("not json", "[]", '{"hash": "h"}', '{"hash": "h", "count": "3"}'):
+            with open(self.key_path("k4"), "w") as handle:
+                handle.write(damaged)
+            self.assert_stops_for_an_uncontrolled_count("k4")
+
+    def test_an_unreadable_stored_count_asks_the_owner(self):
+        self.installed()
+        self.mac.write_files({"a.py": BAD})
+        os.mkdir(self.key_path("k5"))                          # a directory where the count must be
+        self.assert_stops_for_an_uncontrolled_count("k5")
+
+    def test_a_count_that_is_read_but_not_stored_is_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual((1, None), checker._count_attempt(directory, "k6", "a"))
+            with mock.patch.object(checker.os, "replace", side_effect=OSError("disk full")):
+                self.assertEqual((1, None), checker._count_attempt(directory, "k6", "a"))  # nothing to store
+                count, error = checker._count_attempt(directory, "k6", "b")
+            self.assertEqual(2, count)
+            self.assertIn("disk full", str(error))
 
     def assert_renamed_once(self, commit_the_rename):
         self.installed()
@@ -378,6 +403,39 @@ class ChangedTests(unittest.TestCase):
         self.mac.write_files({"a.py": GOOD})
         self.assertEqual(0, self.changed()[0])
         self.assertEqual(before, self.snapshot())
+
+
+class CaseRowTests(unittest.TestCase):
+    """The acceptance row of R-12 passes only on two filled cases, the false block on a BLOCKED run."""
+
+    HEAD = "| Case | Date | Kind | Cause | Owner decision | Reason |\n|---|---|---|---|---|---|\n"
+    MISSED = "| wrong argument count | 2026-12-25 | missed breakage | no rule | keep | example |\n"
+    FALSE = "| %s name made by globals() | 2026-12-25 | false block | F821 | keep | example |\n"
+
+    def run_row(self, rows):
+        with tempfile.TemporaryDirectory(prefix="codecheck-cases-") as copy:
+            subprocess.run(["git", "init", "-q", copy], check=True, env=clean_env())
+            os.makedirs(os.path.join(copy, "docs"))
+            os.makedirs(os.path.join(copy, ".git", "codecheck"))
+            with open(os.path.join(copy, ".git", "codecheck", "runs.jsonl"), "w") as handle:
+                handle.write('{"run": "R-ok", "verdict": "PASS"}\n{"run": "R-blocked", "verdict": "BLOCKED"}\n')
+            with open(os.path.join(copy, "docs", "code-check-cases.md"), "w") as handle:
+                handle.write(self.HEAD + rows)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return r12(copy)
+
+    def test_both_cases_pass(self):
+        self.assertTrue(self.run_row(self.MISSED + self.FALSE % "R-blocked"))
+
+    def test_one_kind_alone_fails(self):
+        self.assertFalse(self.run_row(self.MISSED))
+        self.assertFalse(self.run_row(self.FALSE % "R-blocked"))
+
+    def test_a_false_block_on_a_run_that_was_not_blocked_fails(self):
+        self.assertFalse(self.run_row(self.MISSED + self.FALSE % "R-ok"))
+
+    def test_an_empty_cell_fails(self):
+        self.assertFalse(self.run_row(self.MISSED.replace("| keep |", "|  |") + self.FALSE % "R-blocked"))
 
 
 class SkillConfigTests(unittest.TestCase):

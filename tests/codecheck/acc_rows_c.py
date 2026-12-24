@@ -1,6 +1,7 @@
-"""Acceptance rows of Sprint 2: R-09, R-09 attempts, R-10, R-11 candidate (standard library only)."""
+"""Acceptance rows of Sprint 2: R-09, R-09 attempts, R-10, R-11 candidate, R-12 (standard library only)."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -181,3 +182,40 @@ def r11_candidate():
 
 for _key in (("R-09", None), ("R-09", "attempts"), ("R-10", None), ("R-11", "candidate")):
     assert CHECKS[_key] is not None
+
+
+def case_rows(text):
+    """The rows of the case file that have a kind: six cells each."""
+    rows = []
+    for line in text.split("\n"):
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.strip().startswith("|") and len(cells) >= 3 and cells[2].lower() in ("missed breakage", "false block"):
+            rows.append(cells)
+    return rows
+
+
+@check("R-12")
+def r12(copy=None):
+    t = Tally()
+    if not t.expect("the path of the disposable copy is given", copy):
+        return False
+    done = subprocess.run(["git", "-C", copy, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                          capture_output=True, env=clean_env())
+    path = os.path.join(copy, "docs", "code-check-cases.md")
+    if not t.expect("the copy is a repository with a case file",
+                    done.returncode == 0 and os.path.isfile(path)):
+        return False
+    log = os.path.join(done.stdout.decode().strip(), "codecheck", "runs.jsonl")
+    blocked = []
+    if os.path.isfile(log):
+        with open(log, encoding="utf-8") as handle:
+            blocked = [row["run"] for row in map(json.loads, handle) if row.get("verdict") == "BLOCKED"]
+    with open(path, encoding="utf-8") as handle:
+        rows = case_rows(handle.read())
+    filled = [r for r in rows if len(r) == 6 and all(r)]
+    t.expect("every case row has all six columns filled", rows and len(filled) == len(rows), rows)
+    t.expect("a missed breakage row", any(r[2].lower() == "missed breakage" for r in filled))
+    t.expect("a false block row that starts with the run ID of a BLOCKED line",
+             any(r[2].lower() == "false block" and any(r[0].startswith(i) for i in blocked) for r in filled),
+             blocked)
+    return t.ok

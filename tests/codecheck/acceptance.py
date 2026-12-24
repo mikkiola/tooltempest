@@ -2,6 +2,7 @@
 """Acceptance rows of the code check SPEC (standard library only).
 
 Usage: python3 -B tests/codecheck/acceptance.py ID [NAME]
+       python3 -B tests/codecheck/acceptance.py R-12 COPY
 
 Each row builds a disposable repository, runs the real launcher (`ci`) or hook against it, and prints what it
 saw. A row with no NAME runs every sub-check of the ID. A sub-check that is not built yet fails; it never
@@ -40,9 +41,14 @@ def run(row_id, name):
 
 def main(argv):
     if not argv or len(argv) > 2:
-        print("usage: acceptance.py ID [NAME]")
+        print("usage: acceptance.py ID [NAME], or acceptance.py R-12 COPY")
         return 64
-    ok = run(argv[0], argv[1] if len(argv) == 2 else None)
+    name = argv[1] if len(argv) == 2 else None
+    if argv[0] == "R-12":   # the argument is the disposable copy that holds the two decided cases
+        print("R-12")
+        ok = CHECKS[("R-12", None)](name)
+    else:
+        ok = run(argv[0], name)
     print("ACCEPTANCE %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
