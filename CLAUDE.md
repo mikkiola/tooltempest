@@ -143,7 +143,9 @@ the launcher against them: the verdicts PASS, BLOCKED and NOT CHECKED, the selec
 push and a pull request, suppression comments and local Ruff config, the reader hash and the installed-file
 hashes, and the command-line contract. It neither touches this repository nor any consumer. It verifies the
 behaviour of the check, not that the rule list finds every defect. Run it after changes to
-`scripts/codecheck.py` or `scripts/codecheck_launch.py`. The suite is not a CI job yet.
+`scripts/codecheck.py` or `scripts/codecheck_launch.py`. In CI only the candidate step of
+`.github/workflows/code-check.yml` runs it, when a push or a pull request changes the checker, the
+launcher, the reader, these tests or that workflow.
 
 CI (`.github/workflows/checks.yml`, ADR-0016) runs `scripts/check_manifest.py`
 and the five suites above as six independent jobs on pull requests to `main`

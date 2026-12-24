@@ -3,7 +3,8 @@ name: Code check
 # SPEC.md R-04, R-11 (candidate). The same verdict as the Mac hook, shown on GitHub. It is informational:
 # `main` has no branch protection, it is not a required check, and this file changes no repository setting.
 # The judge step runs the launcher and the checker of the commit C, never the pushed commits' own checker.
-# The candidate step runs the checker of the pushed head with its own Ruff and adds to the verdict.
+# The candidate step runs when the checked commits change the checker, the launcher, the reader, their tests
+# or this file: the self-test and the tests of the pushed head with its own Ruff. It adds to the verdict.
 
 on:
   push:
@@ -20,6 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
@@ -74,16 +76,54 @@ jobs:
           fi
       - name: Candidate (the checker of the pushed head, own Ruff)
         if: always()
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -u
+          set +e   # every failure below prints its own result line
           head="$(git rev-parse HEAD)"
-          if [ ! -f scripts/codecheck.py ]; then echo "CANDIDATE SKIP $head: no scripts/codecheck.py"; exit 0; fi
+          # The commits that the judge checks. A range that Git cannot list runs the candidate.
+          tip="$(git rev-parse -q --verify "refs/remotes/origin/$DEFAULT" || true)"
+          if [ "$EVENT" = pull_request ]; then
+            range="$head ^$PR_BASE"
+          elif [ "$REF" = "refs/heads/$DEFAULT" ]; then
+            range="$head ^$BEFORE"
+          else
+            range="$head ^$tip"
+            case "$BEFORE" in
+              0000000000000000000000000000000000000000) ;;
+              *) range="$range ^$BEFORE" ;;
+            esac
+          fi
+          # --full-history: no history simplification, so each commit of the range is looked at, as the judge does.
+          if changed="$(git log --full-history --diff-merges=first-parent --format= --name-only $range -- \
+              scripts/codecheck.py scripts/codecheck_launch.py scripts/tooling_core/objects.py tests/codecheck \
+              tests/tooling/test_objects.py .github/workflows/code-check.yml)"; then
+            if [ -z "$changed" ]; then
+              echo "CANDIDATE SKIP $head: the checked commits change no file of the checker"; exit 0
+            fi
+          fi
+          if [ ! -f scripts/codecheck.py ]; then echo "CANDIDATE FAIL $head: no scripts/codecheck.py"; exit 1; fi
           version="$(sed -n 's/^RUFF_VERSION = "\(.*\)"$/\1/p' scripts/codecheck.py)"
-          python3 -m venv "$RUNNER_TEMP/ruff-candidate"
-          "$RUNNER_TEMP/ruff-candidate/bin/pip" install -q "ruff==$version"
-          mkdir -p "$RUNNER_TEMP/envs-candidate/$version/bin"
-          ln -s "$RUNNER_TEMP/ruff-candidate/bin/ruff" "$RUNNER_TEMP/envs-candidate/$version/bin/ruff"
-          if CODECHECK_RUFF_ENVS="$RUNNER_TEMP/envs-candidate" python3 -B scripts/codecheck.py selftest; then
+          fail() { echo "CANDIDATE FAIL $head ruff $version: $1"; exit 1; }
+          pip="$RUNNER_TEMP/ruff-candidate/bin/pip"
+          python3 -m venv "$RUNNER_TEMP/ruff-candidate" || fail "no environment"
+          "$pip" download -q --only-binary=:all: -d "$RUNNER_TEMP/wheelhouse" "ruff==$version" || fail "no wheel"
+          "$pip" install -q --no-index --find-links "$RUNNER_TEMP/wheelhouse" "ruff==$version" || fail "no Ruff"
+          mkdir -p "$RUNNER_TEMP/envs-candidate/$version/bin" || fail "no environment directory"
+          ln -s "$RUNNER_TEMP/ruff-candidate/bin/ruff" "$RUNNER_TEMP/envs-candidate/$version/bin/ruff" || fail "no link"
+          export CODECHECK_RUFF_ENVS="$RUNNER_TEMP/envs-candidate" CODECHECK_WHEELHOUSE="$RUNNER_TEMP/wheelhouse"
+          status=0
+          python3 -B scripts/codecheck.py selftest || status=1
+          python3 -B -m unittest discover -s tests/codecheck -t tests/codecheck || status=1
+          if [ -f tests/tooling/test_objects.py ]; then   # the tests of the reader
+            python3 -B -m unittest discover -s tests/tooling -t tests/tooling -p test_objects.py || status=1
+          fi
+          if [ "$status" = 0 ]; then
             echo "CANDIDATE PASS $head ruff $version"
           else
             echo "CANDIDATE FAIL $head ruff $version"; exit 1

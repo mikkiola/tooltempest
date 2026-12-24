@@ -1,17 +1,22 @@
-"""Acceptance rows of Sprint 2: R-09, R-09 attempts, R-10 (standard library only)."""
+"""Acceptance rows of Sprint 2: R-09, R-09 attempts, R-10, R-11 candidate (standard library only)."""
 from __future__ import annotations
 
+import inspect
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acc_common import CHECKS, Tally, check  # noqa: E402
-from helpers import REPO_ROOT  # noqa: E402
+from helpers import (BAD, CHECKER_FILE, GOOD, REPO_ROOT, Repo, checker, clean_env,  # noqa: E402
+                     launcher, wheelhouse)
 
 SKILL = REPO_ROOT / "skills" / "verify" / "SKILL.md"
+WORKFLOW = REPO_ROOT / ".github" / "workflows" / "code-check.yml"
 # The pattern of the skill for a Ruff configuration in `pyproject.toml`, applied by the script as grep -E does.
 PATTERN = r"^[[:space:]]*\[tool\.ruff(\]|\.)"
 
@@ -56,5 +61,103 @@ def r10():
     return t.ok
 
 
-for _key in (("R-09", None), ("R-09", "attempts"), ("R-10", None)):
+def _steps():
+    """{first word of the step name: (text of the step, its run block)} of the workflow."""
+    steps = {}
+    for part in WORKFLOW.read_text(encoding="utf-8").split("      - name: ")[1:]:
+        block = part.split("        run: |\n", 1)[1]
+        steps[part.split()[0]] = (part, "\n".join(line[10:] for line in block.split("\n")))
+    return steps
+
+
+def _job(repo, steps, **event):
+    """Run the three run blocks as the runner does (`bash -e`). Without `event`: a push of HEAD to a new branch."""
+    temp = tempfile.mkdtemp(prefix="codecheck-job-")
+    try:
+        env = clean_env({"HOME": temp, "RUNNER_TEMP": temp, "GITHUB_ENV": os.path.join(temp, "env"),
+                         "PIP_NO_INDEX": "1", "PIP_FIND_LINKS": wheelhouse(), "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+                         "EVENT": "push", "REF": "refs/heads/topic", "BEFORE": "0" * 40,
+                         "AFTER": repo.git("rev-parse", "HEAD"), "DEFAULT": "main", "PR_BASE": ""})
+        env.update(event)
+        logs, codes = {}, {}
+        for name in ("Choose", "Judge", "Candidate"):
+            done = subprocess.run(["bash", "-e", "-c", steps[name][1]], cwd=repo.root, env=env, capture_output=True)
+            logs[name] = (done.stdout + done.stderr).decode("utf-8", "replace")
+            codes[name] = done.returncode
+            if name == "Choose" and done.returncode == 0:
+                with open(env["GITHUB_ENV"]) as handle:
+                    env.update(dict(line.strip().split("=", 1) for line in handle if "=" in line))
+        return codes, logs
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+
+
+@check("R-11", "candidate")
+def r11_candidate():
+    t, steps, repo = Tally(), _steps(), Repo()
+    try:
+        t.expect("the candidate step runs always()", "\n        if: always()\n" in steps["Candidate"][0])
+        t.expect("the judge step has no continue-on-error", "continue-on-error" not in steps["Judge"][0])
+        repo.git("update-ref", "refs/remotes/origin/main", repo.p0)
+        text = CHECKER_FILE.read_text(encoding="utf-8")
+        clean = 'CLEAN = "def f(a):\\n    return a + 1\\n"'
+        assert clean in text
+        repo.git("checkout", "-q", "-b", "both", repo.p0)
+        broken = repo.commit_files({"a.py": BAD, "scripts/codecheck.py": text.replace(clean, 'CLEAN = "print(nope)"')},
+                                   "breakage and a checker that fails its self-test")
+        codes, logs = _job(repo, steps)
+        judge, candidate = logs["Judge"], logs["Candidate"]
+        t.expect("the judge blocks and prints C and the checked SHA",
+                 codes["Judge"] == 1 and "BLOCKED" in judge and repo.p0 in judge and broken in judge, judge)
+        line = "CANDIDATE FAIL %s ruff %s" % (broken, checker.RUFF_VERSION)
+        t.expect("the candidate fails in the same job, with the SHA and its Ruff version",
+                 codes["Candidate"] != 0 and line in candidate and "SELFTEST FAILED" in candidate, candidate)
+        passing = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test(self):\n        pass\n"
+        failing = passing.replace("pass\n", "self.fail()\n")
+        for label, files, verdict in (
+                ("a change of other files runs no candidate", {"b.py": GOOD}, "SKIP"),
+                ("a change of the checker runs self-test and tests",
+                 {"scripts/codecheck.py": text + "# x\n", "tests/codecheck/test_x.py": passing}, "PASS"),
+                ("a failing test of the candidate fails it", {"tests/codecheck/test_x.py": failing}, "FAIL"),
+                ("a change of the launcher runs it", {"scripts/codecheck_launch.py": "# x\n"}, "FAIL"),
+                ("a change of the reader runs it", {"scripts/tooling_core/objects.py": "# x\n"}, "FAIL"),
+                ("a change of the workflow runs it", {".github/workflows/code-check.yml": "# x\n"}, "FAIL")):
+            repo.git("checkout", "-q", "-B", "topic", repo.p0)
+            repo.commit_files(files, label)
+            codes, logs = _job(repo, steps)
+            t.expect(label, ("CANDIDATE %s " % verdict) in logs["Candidate"]
+                     and (codes["Candidate"] == 0) == (verdict != "FAIL"), logs["Candidate"])
+        repo.git("checkout", "-q", "-B", "topic", repo.p0)
+        changed = repo.commit_files({"scripts/codecheck_launch.py": "# x\n"}, "checker change")
+        for label, event in (
+                ("a pull request selects from its base", {"EVENT": "pull_request", "PR_BASE": repo.p0}),
+                ("a push to the default branch selects from the previous head",
+                 {"REF": "refs/heads/main", "BEFORE": repo.p0}),
+                ("a push to an existing branch selects from its previous head", {"BEFORE": repo.p0})):
+            _codes, logs = _job(repo, steps, **event)
+            t.expect(label, "CANDIDATE FAIL %s " % changed in logs["Candidate"], logs["Candidate"])
+        later = repo.commit_files({"c.py": GOOD}, "later")
+        _codes, logs = _job(repo, steps, BEFORE=changed)
+        t.expect("a change before the previous head is not selected", "CANDIDATE SKIP %s" % later in logs["Candidate"],
+                 logs["Candidate"])
+        repo.git("checkout", "-q", "-B", "side", repo.p0)
+        repo.commit_files({"scripts/codecheck.py": text + "# side\n"}, "side change")
+        repo.git("checkout", "-q", "-B", "topic", repo.p0)
+        repo.commit_files({"d.py": GOOD}, "other work")
+        repo.git("merge", "-q", "--no-ff", "-s", "ours", "-m", "drop the side change", "side")
+        _codes, logs = _job(repo, steps)
+        t.expect("a checker change on a side branch that the merge dropped runs the candidate",
+                 "CANDIDATE SKIP" not in logs["Candidate"] and "CANDIDATE " in logs["Candidate"], logs["Candidate"])
+        repo.git("checkout", "-q", "-B", "topic", repo.p0)
+        repo.commit_files({"tests/tooling/test_objects.py": passing}, "reader test")
+        codes, logs = _job(repo, steps)
+        t.expect("a change of the reader's tests runs the candidate",
+                 "CANDIDATE SKIP" not in logs["Candidate"] and "CANDIDATE " in logs["Candidate"], logs["Candidate"])
+        t.expect("a push from the Mac runs no candidate", "selftest" not in inspect.getsource(launcher.cmd_pre_push))
+    finally:
+        repo.cleanup()
+    return t.ok
+
+
+for _key in (("R-09", None), ("R-09", "attempts"), ("R-10", None), ("R-11", "candidate")):
     assert CHECKS[_key] is not None
