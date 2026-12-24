@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import shlex
 import sys
@@ -458,15 +459,72 @@ def _task_files(reader, worktree, base):
 
 
 def _map_lines(base_text, work_text):
-    """{work line: base line} for the lines that the two texts hold unchanged."""
+    """{work line: base line} for the lines that the two texts hold unchanged.
+
+    Lines are cut as Ruff counts them: at CR, LF and CR LF.
+    """
     import difflib
-    a, b = base_text.split("\n"), work_text.split("\n")
+    a, b = re.split("\r\n?|\n", base_text), re.split("\r\n?|\n", work_text)
     mapped = {}
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if tag == "equal":
             for k in range(i2 - i1):
                 mapped[j1 + k + 1] = i1 + k + 1
     return mapped
+
+
+def _identity(code, message):
+    """What makes two findings the same one apart from their place: the rule and the message.
+
+    A message may name a line (PLE0118 does), so the line number is left out of it.
+    """
+    return code, re.sub(r" on line \d+$", "", message)
+
+
+def _lines_between(one, other):
+    """{line of `other`: line of `one`} for the unchanged lines of two file contents, empty if not text."""
+    try:
+        return _map_lines(one.decode("utf-8"), other.decode("utf-8"))
+    except UnicodeDecodeError:
+        return {}
+
+
+def _work_content(worktree, path):
+    """The bytes of a work-tree file, or None when there is no regular file (a symlink is none)."""
+    full = os.path.join(worktree, path)
+    if os.path.islink(full) or not os.path.isfile(full):
+        return None
+    with open(full, "rb") as handle:
+        return handle.read()
+
+
+def _commit_findings(store, reader, worktree, ruff, cwd, committed, scanned):
+    """What the task commits hold and the work-tree check did not report: [(path, code, message, still)].
+
+    A finding of a commit is still in the work tree only when the same rule and message sit on the line that
+    the diff from that commit maps to its line. `still` tells that the work tree holds it, in a file that does
+    not differ from the task base, so the work-tree check did not look at it.
+    """
+    found, seen, blobs, maps = [], set(), {}, {}
+    for commit, path, line, code, message in committed:
+        if path not in blobs:
+            data = _work_content(worktree, path)
+            blobs[path] = (data, [] if data is None else run_ruff(ruff, data, path, cwd))
+        data, here = blobs[path]
+        still = False
+        if data is not None:
+            oid = store.resolve(commit, path).oid
+            if (path, oid) not in maps:
+                maps[path, oid] = _lines_between(data, store.read_blob(oid))   # {commit line: work line}
+            there = maps[path, oid].get(line)
+            still = any(at == there and _identity(c, m) == _identity(code, message) for at, c, m in here)
+        if still and path in scanned:
+            continue  # reported by the work-tree check as new or old
+        key = (path, _identity(code, message), still)
+        if key not in seen:
+            seen.add(key)
+            found.append((path, code, message, still))
+    return sorted(found)
 
 
 def _attempt_path(directory, key):
@@ -516,20 +574,15 @@ def changed_check(store, reader, request, out):
     ruff = locate_ruff(request.get("ruff_envs"))
     work = _task_files(reader, worktree, base)
     new, old, digest = [], [], hashlib.sha256()
-    work_codes = {}
+    scanned = set()
     with tempfile.TemporaryDirectory(prefix="codecheck-") as cwd:
         for path, base_path in work:
-            full = os.path.join(worktree, path)
-            if os.path.islink(full) or not os.path.isfile(full):
+            data = _work_content(worktree, path)
+            if data is None:
                 continue
-            with open(full, "rb") as handle:
-                data = handle.read()
             digest.update(path.encode("utf-8") + b"\0" + hashlib.sha256(data).digest())
+            scanned.add(path)
             found = run_ruff(ruff, data, path, cwd)
-            counts = {}
-            for _l, code, _m in found:
-                counts[code] = counts.get(code, 0) + 1
-            work_codes[path] = counts
             if not found:
                 continue
             held = {}
@@ -538,44 +591,44 @@ def changed_check(store, reader, request, out):
                 entry = store.resolve(base, base_path)
                 if entry is not None and entry.mode in MODE_FILES:
                     old_data = store.read_blob(entry.oid)
-                    held = {(line, code) for line, code, _m in run_ruff(ruff, old_data, base_path, cwd)}
-                    try:
-                        mapped = _map_lines(old_data.decode("utf-8"), data.decode("utf-8"))
-                    except UnicodeDecodeError:
-                        mapped = {}
+                    held = {(line, _identity(code, m)) for line, code, m in run_ruff(ruff, old_data, base_path, cwd)}
+                    mapped = _lines_between(old_data, data)
             for line, code, message in found:
-                (old if (mapped.get(line), code) in held else new).append((path, line, code, message))
+                known = (mapped.get(line), _identity(code, message)) in held
+                (old if known else new).append((path, line, code, message))
         # task commits: the commits of HEAD that the remote default branch does not hold
         head = _git_head(reader, worktree)
         entry = {"ref": "HEAD", "before": "0" * 40, "after": head, "is_default": False}
         commits = select_commits(reader, repo, {"refs": [entry], "default_head": default_head,
                                                 "environment": "mac"})
         _verdict, _n, committed = check_commits(store, reader, commits, lambda: ruff, _Quiet(), "")
-    held_in_commits = {}
-    for _c, path, _l, code, _m in committed:
-        held_in_commits.setdefault((path, code), set()).add(_l)
-    gone = sorted(key for key, spots in held_in_commits.items()
-                  if len(spots) > work_codes.get(key[0], {}).get(key[1], 0))
+        ask = _commit_findings(store, reader, worktree, ruff, cwd, committed, scanned)
     for path, line, code, message in new:
         out.write("BLOCKED work-tree %s:%d %s %s (%s)\n" % (path, line, code, message, RULE_REASON.get(code, "?")))
     for path, line, code, message in old:
         out.write("ASK THE OWNER %s:%d %s %s: the base version of this file holds the same finding; "
                   "do not fix it\n" % (path, line, code, message))
-    for path, code in gone:
-        out.write("ASK THE OWNER %s %s: a task commit holds this finding and the work tree does not; "
-                  "do not rewrite commits without the Owner's yes\n" % (path, code))
-    count = len(new) + len(old) + len(gone)
+    for path, code, message, still in ask:
+        out.write("ASK THE OWNER %s %s %s: a task commit holds this finding and the work tree %s; "
+                  "do not rewrite commits without the Owner's yes\n"
+                  % (path, code, message,
+                     "holds it too, in a file that does not differ from the task base" if still else "does not"))
+    count = len(new) + len(old) + len(ask)
     key, directory = request.get("session"), request.get("attempts_dir")
     if new:
         code = 1
         if key and directory:
-            attempts = _count_attempt(directory, key, digest.hexdigest())
-            out.write("CODE CHECK attempt %d of %d\n" % (attempts, ATTEMPTS_LIMIT))
+            attempts = 0
+            try:
+                attempts = _count_attempt(directory, key, digest.hexdigest())
+                out.write("CODE CHECK attempt %d of %d\n" % (attempts, ATTEMPTS_LIMIT))
+            except OSError as exc:   # the breakage stands whether or not its count was stored
+                out.write("WARNING: the attempt count was not stored: %s\n" % exc)
             if attempts >= ATTEMPTS_LIMIT:
                 out.write("ASK THE OWNER: %d counted runs with breakage; stop and ask\n" % attempts)
                 code = 3
     else:
-        code = 3 if (old or gone) else 0
+        code = 3 if (old or ask) else 0
         if key and directory and not count:
             _reset_attempt(directory, key)
     return code, len(work), count

@@ -67,10 +67,11 @@ common="$(git rev-parse --path-format=absolute --git-common-dir)"
 if [ -f "$common/codecheck/run" ]; then
   python3 "$common/codecheck/run" changed; echo "changed exit: $?"
 fi
-# the project holds its own Ruff configuration when this prints a line
-git ls-files | grep -E '(^|/)\.?ruff\.toml$'; git ls-files -z -- '*pyproject.toml' | xargs -0 grep -lE '^[[:space:]]*\[tool\.ruff(\]|\.)' 2>/dev/null
+# the project holds its own Ruff configuration when one of these two commands prints a line
+git ls-files -- ':(top,glob)**/ruff.toml' ':(top,glob)**/.ruff.toml'
+git ls-files -z -- ':(top,glob)**/pyproject.toml' | xargs -0 grep -lE '^[[:space:]]*\[tool\.ruff(\]|\.)' -- 2>/dev/null
 ```
-Report the exit code of `changed`: 0 and 4 are PASS, 1 and 3 are FAIL, 2, a missing `codecheck/run`, or a first output line `CODE CHECK IS OFF` are SKIP. A project holds its own Ruff configuration when a tracked `ruff.toml` or `.ruff.toml` exists, or a tracked `pyproject.toml` has a `[tool.ruff]` section (the last command above prints such a file). When `codecheck/run` exists and the project holds no Ruff configuration of its own, this step replaces the `ruff check .` line; otherwise `ruff check .` stays. On exit 1, fix only the `BLOCKED` lines by hand, never an `ASK THE OWNER` line. On exit 3, ask the Owner; do not fix the line and do not rewrite commits.
+Report the exit code of `changed`: 0 and 4 are PASS, 1 and 3 are FAIL, 2, a missing `codecheck/run`, or a first output line `CODE CHECK IS OFF` are SKIP. A project holds its own Ruff configuration when a tracked `ruff.toml` or `.ruff.toml` exists, or a tracked `pyproject.toml` has a `[tool.ruff]` section (the two commands above print such a file). When `codecheck/run` exists and the project holds no Ruff configuration of its own, this step replaces the `ruff check .` line; otherwise `ruff check .` stays. On exit 1, fix only the `BLOCKED` lines by hand, never an `ASK THE OWNER` line. On exit 3, ask the Owner; do not fix the line and do not rewrite commits.
 
 ### 2-3. Tests
 ```bash

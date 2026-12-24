@@ -350,11 +350,13 @@ python3 "$(git rev-parse --path-format=absolute --git-common-dir)/codecheck/run"
 
 `changed` checks the Python files that differ from the merge base with the default branch, untracked files
 included, and the task commits. A finding that the base version of a file already holds, or one that a task commit
-holds and the work tree lost, gives exit 3: do not fix it, ask the Owner. With `--session`, the fourth counted run
-with breakage and a changed work tree gives exit 3. Exit 1 can also print `ASK THE OWNER` lines: fix only the
-`BLOCKED` lines and never those. Exit 4 (a hint or a due proposal) belongs to the experiment
-E-01 to E-04 and is not produced yet. `changed` reports `NOT CHECKED` when the managed hook is missing, changed or
-bypassed by `core.hooksPath`.
+holds and the work tree lost, or holds in a file that does not differ from the merge base, gives exit 3: do not fix
+it, ask the Owner. Two findings are the same when the rule and the message are the same and the line is unchanged.
+With `--session`, the fourth counted run with breakage and a changed work tree gives exit 3. Exit 1 can also print
+`ASK THE OWNER` lines: fix only the `BLOCKED` lines and never those. Exit 4 (a hint or a due proposal) belongs to the
+experiment E-01 to E-04 and is not produced yet. `changed` reports `NOT CHECKED` when the managed hook is missing,
+changed, not executable or bypassed by `core.hooksPath`. `python3 -B tests/codecheck/acceptance.py R-09` exits 0
+when these cases hold, except exit 4.
 
 The check reads the Git objects of the pushed commits, not the work tree. Each run prints a run ID and appends
 one line to `.git/codecheck/runs.jsonl`. With the check off the hook prints `CODE CHECK IS OFF`. The install

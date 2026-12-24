@@ -1,7 +1,6 @@
 """Acceptance rows of Sprint 2: R-09, R-09 attempts, R-10, R-11 candidate (standard library only)."""
 from __future__ import annotations
 
-import inspect
 import os
 import re
 import shutil
@@ -12,13 +11,11 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acc_common import CHECKS, Tally, check  # noqa: E402
-from helpers import (BAD, CHECKER_FILE, GOOD, REPO_ROOT, Repo, checker, clean_env,  # noqa: E402
-                     launcher, wheelhouse)
+from helpers import (BAD, CHECKER_FILE, GOOD, REPO_ROOT, MacRepo, Repo, checker, clean_env,  # noqa: E402
+                     wheelhouse)
 
 SKILL = REPO_ROOT / "skills" / "verify" / "SKILL.md"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "code-check.yml"
-# The pattern of the skill for a Ruff configuration in `pyproject.toml`, applied by the script as grep -E does.
-PATTERN = r"^[[:space:]]*\[tool\.ruff(\]|\.)"
 
 
 def _tests(names):
@@ -30,7 +27,11 @@ def _tests(names):
 
 @check("R-09", None)
 def r09():
-    return _tests(["ChangedTests"])
+    ok = _tests(["ChangedTests"])
+    print("NOT COVERED: exit 4 of changed; it belongs to E-01 to E-04, which are not built")
+    print("NOT COVERED: an exit 0 with a WARNING line is not read as the check being off; changed prints no such "
+          "line without the journal of E-01, and the wrapper of OD-10 that reads it is not built")
+    return ok
 
 
 @check("R-09", "attempts")
@@ -43,7 +44,9 @@ def _grep_count(pattern, text):
 
 
 def _matches(body):
-    done = subprocess.run(["grep", "-cE", PATTERN], input=body.encode(), capture_output=True)
+    """The pattern of the skill for a Ruff configuration in `pyproject.toml`, applied as grep -E does."""
+    pattern = re.search(r"xargs -0 grep -lE '([^']+)'", SKILL.read_text(encoding="utf-8")).group(1)
+    done = subprocess.run(["grep", "-cE", pattern], input=body.encode(), capture_output=True)
     return done.stdout.decode().strip() != "0"
 
 
@@ -58,7 +61,20 @@ def r10():
     t.expect("indented [tool.ruff.lint] accepted", _matches("  [tool.ruff.lint]\n"))
     t.expect("[tool.ruff_extra] refused", not _matches("[tool.ruff_extra]\n"))
     t.expect("a file without a section refused", not _matches("[project]\nname = 'x'\n"))
+    t.expect("the detection commands of the skill take only the three names", _tests(["SkillConfigTests"]))
     return t.ok
+
+
+def _push_from_the_mac(checker_text):
+    """Push a commit that changes the checker through the installed hook. Returns (exit code, output)."""
+    mac = MacRepo()
+    try:
+        mac.install()
+        mac.git("checkout", "-q", "-b", "topic")
+        mac.commit({"scripts/codecheck.py": checker_text}, "a checker that fails its self-test")
+        return mac.push("origin", "topic")
+    finally:
+        mac.cleanup()
 
 
 def _steps():
@@ -148,12 +164,16 @@ def r11_candidate():
         _codes, logs = _job(repo, steps)
         t.expect("a checker change on a side branch that the merge dropped runs the candidate",
                  "CANDIDATE SKIP" not in logs["Candidate"] and "CANDIDATE " in logs["Candidate"], logs["Candidate"])
-        repo.git("checkout", "-q", "-B", "topic", repo.p0)
-        repo.commit_files({"tests/tooling/test_objects.py": passing}, "reader test")
-        codes, logs = _job(repo, steps)
-        t.expect("a change of the reader's tests runs the candidate",
-                 "CANDIDATE SKIP" not in logs["Candidate"] and "CANDIDATE " in logs["Candidate"], logs["Candidate"])
-        t.expect("a push from the Mac runs no candidate", "selftest" not in inspect.getsource(launcher.cmd_pre_push))
+        for path in ("tests/tooling/test_objects.py", "tests/tooling/tooling_helpers.py"):
+            repo.git("checkout", "-q", "-B", "topic", repo.p0)
+            repo.commit_files({path: passing}, "reader test")
+            _codes, logs = _job(repo, steps)
+            t.expect("a change of the reader's tests runs the candidate (%s)" % os.path.basename(path),
+                     "CANDIDATE SKIP" not in logs["Candidate"] and "CANDIDATE " in logs["Candidate"],
+                     logs["Candidate"])
+        code, output = _push_from_the_mac(text.replace(clean, 'CLEAN = "print(nope)"'))
+        t.expect("a push from the Mac runs no candidate", code == 0 and "CODE CHECK PASS" in output
+                 and "SELFTEST" not in output, output)
     finally:
         repo.cleanup()
     return t.ok

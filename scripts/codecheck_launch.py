@@ -395,15 +395,16 @@ def cmd_install(args, out):
                 return 1
         name, head = local_default(reader, common)
         pin, source = pinned_checker(reader, common, head)
+        origin = "the head of the default branch as last fetched"
         if pin:
-            head = pin
+            head, origin = pin, "the commit that %s names" % LOCK_PATH
         store = reader.ObjectStore(source if pin else common)
         try:
             blobs = {}
             for label, path in SCRIPT_PATHS.items():
                 entry = store.resolve(head, path)
                 if entry is None:
-                    raise Unavailable("commit %s of the default branch holds no %s" % (head[:12], path))
+                    raise Unavailable("commit %s, %s, holds no %s" % (head[:12], origin, path))
                 blobs[label] = store.read_blob(entry.oid)
             with open(os.path.abspath(__file__), "rb") as handle:
                 running = handle.read()
@@ -414,9 +415,8 @@ def cmd_install(args, out):
                                                   ("reader", SCRIPT_PATHS["reader"], work_reader))
                    if blobs[label] != data]
             if bad:
-                out.write("install stopped: these files differ from the head of the default branch as last "
-                          "fetched (%s): %s. Update the checkout and run install again.\n"
-                          % (head[:12], ", ".join(bad)))
+                out.write("install stopped: these files differ from %s (%s): %s. Update the checkout and "
+                          "run install again.\n" % (origin, head[:12], ", ".join(bad)))
                 return 1
             checker = load_checker(reader, store, head)
         finally:
@@ -513,6 +513,8 @@ def hook_in_order(common):
         return "the pre-push hook is missing; run `python3 scripts/codecheck_launch.py install`"
     if data != HOOK_TEXT.encode("utf-8"):
         return "the pre-push hook differs from the managed hook; run the install step again"
+    if not os.access(hook, os.X_OK):
+        return "the pre-push hook is not executable, so Git ignores it; run the install step again"
     if _hooks_path_set(os.getcwd()):
         return "core.hooksPath is set, so Git does not run the managed hook"
     return None
@@ -602,7 +604,7 @@ def main(argv=None, out=None):
         return cmd_trial(args, out)
     if args.command == "changed":
         return cmd_changed(args, out)
-    return _usage(out, "a command is required: ci, install, pre-push or trial")
+    return _usage(out, "a command is required: ci, install, pre-push, changed or trial")
 
 
 if __name__ == "__main__":

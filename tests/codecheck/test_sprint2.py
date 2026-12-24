@@ -13,9 +13,10 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from helpers import BAD, GOOD, MacRepo, checker  # noqa: E402
+from helpers import BAD, GOOD, REPO_ROOT, MacRepo  # noqa: E402
 
 RUN = os.path.join(".git", "codecheck", "run")
+SKILL = REPO_ROOT / "skills" / "verify" / "SKILL.md"
 
 
 class SourceRepo:
@@ -194,6 +195,114 @@ class ChangedTests(unittest.TestCase):
         self.assertEqual(2, code, out)
         self.assertIn("core.hooksPath", out)
 
+    def test_a_hook_that_git_ignores_gives_not_checked(self):
+        self.installed()
+        self.mac.write_files({"a.py": GOOD})
+        hook = os.path.join(self.mac.common, "hooks", "pre-push")
+        os.chmod(hook, 0o644)                                 # Git ignores a hook that is not executable
+        code, out = self.changed()
+        self.assertEqual(2, code, out)
+        self.assertIn("not executable", out)
+        self.installed()                                      # the install step restores the mode
+        code, out = self.changed()
+        self.assertEqual(0, code, out)
+
+    def test_a_replaced_name_in_a_task_commit_asks_the_owner(self):
+        self.installed()
+        self.mac.commit({"a.py": "print(first)\n"}, "task")
+        self.mac.write_files({"a.py": "print(second)\n"})
+        code, out = self.changed()
+        self.assertEqual(1, code, out)
+        self.assertIn("BLOCKED work-tree a.py:1 F821", out)
+        self.assertIn("first", out.split("ASK THE OWNER", 1)[-1], out)
+
+    def test_a_finding_that_two_commits_hold_on_different_lines_is_one(self):
+        self.installed()
+        self.mac.commit({"a.py": "print(nope)\n"}, "one")
+        self.mac.commit({"a.py": "x = 1\nprint(nope)\n"}, "two")
+        code, out = self.changed()
+        self.assertEqual(1, code, out)
+        self.assertNotIn("a task commit holds", out)          # the work tree holds the finding of both commits
+
+    def test_a_rule_that_names_a_line_is_the_same_finding_after_a_move(self):
+        self.installed()
+        source = "x = 1\ndef f():\n    print(x)\n    global x\n"          # PLE0118 names its line
+        self.mac.commit({"a.py": source}, "task")
+        self.mac.write_files({"a.py": "y = 2\n" + source})
+        code, out = self.changed()
+        self.assertEqual(1, code, out)
+        self.assertNotIn("a task commit holds", out)
+
+    def test_a_new_undefined_name_on_an_old_broken_line_is_new(self):
+        self.base_with({"a.py": "b = 1\nprint(a, b)\n"})
+        self.mac.write_files({"a.py": "c = 1\nprint(a, b)\n"})
+        code, out = self.changed()
+        self.assertEqual(1, code, out)
+        self.assertIn("BLOCKED work-tree a.py:2 F821 Undefined name `b`", out)
+        self.assertIn("ASK THE OWNER a.py:2 F821 Undefined name `a`", out)
+
+    def test_an_old_finding_after_a_lone_carriage_return_is_old(self):
+        base = "a = 1\rb = 2\rprint(nope)\n"                  # Ruff counts three lines here
+        self.base_with({"a.py": base})
+        self.mac.write_files({"a.py": base + "c = 3\n"})
+        code, out = self.changed()
+        self.assertEqual(3, code, out)
+
+    def test_an_old_finding_in_a_renamed_file_is_old(self):
+        self.base_with({"a.py": BAD + GOOD + "x = 1\ny = 2\nz = 3\n"})
+        self.mac.git("mv", "a.py", "b.py")
+        with open(os.path.join(self.mac.work, "b.py"), "a") as handle:
+            handle.write("w = 4\n")
+        code, out = self.changed()
+        self.assertEqual(3, code, out)
+        self.assertIn("ASK THE OWNER b.py:1", out)
+
+    def publish_around_the_hook(self, files):
+        self.mac.commit(files, "published")
+        self.mac.git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main")   # disposable
+
+    def test_a_commit_finding_that_the_work_tree_still_holds_is_not_called_lost(self):
+        self.installed()
+        self.mac.git("checkout", "-q", "-b", "task")
+        self.mac.commit({"t.py": GOOD}, "task")
+        self.mac.git("checkout", "-q", "main")
+        self.publish_around_the_hook({"m.py": BAD})          # the default branch holds breakage
+        self.mac.git("checkout", "-q", "task")
+        self.mac.git("merge", "-q", "--no-ff", "-m", "merge main", "origin/main")
+        code, out = self.changed()
+        self.assertEqual(3, code, out)                        # the push check blocks the merge commit
+        self.assertIn("ASK THE OWNER m.py F821", out)
+        self.assertIn("the work tree holds it too", out)
+        self.assertNotIn("the work tree does not", out)
+
+    def test_a_task_commit_finding_in_a_file_restored_to_the_base_is_held_not_lost(self):
+        self.base_with({"a.py": BAD})
+        self.mac.commit({"a.py": BAD + "x = 1\n"}, "task")
+        self.mac.write_files({"a.py": BAD})
+        code, out = self.changed()
+        self.assertEqual(3, code, out)
+        self.assertIn("the work tree holds it too", out)
+
+    def test_breakage_in_a_commit_that_another_remote_branch_holds_is_reported(self):
+        self.installed()
+        self.mac.git("checkout", "-q", "-b", "other")
+        self.mac.commit({"a.py": BAD}, "other")
+        self.mac.git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "other")        # disposable
+        self.mac.git("checkout", "-q", "-b", "task")
+        self.mac.write_files({"a.py": GOOD})
+        code, out = self.changed()
+        self.assertEqual(3, code, out)
+        self.assertIn("a task commit holds this finding", out)
+
+    def test_an_unwritable_attempt_count_keeps_the_exit_code_of_the_breakage(self):
+        self.installed()
+        self.mac.write_files({"a.py": BAD})
+        with open(self.attempts_dir(), "w") as handle:        # a file where the directory must be
+            handle.write("x")
+        code, out = self.changed("--session", "k3")
+        self.assertEqual(1, code, out)
+        self.assertIn("WARNING:", out)
+
     def attempts_dir(self):
         return os.path.join(self.mac.common, "codecheck", "attempts")
 
@@ -223,7 +332,8 @@ class ChangedTests(unittest.TestCase):
         code, out = self.changed(*key)                        # the fourth counted run asks the Owner
         self.assertEqual(3, code, out)
         self.mac.write_files({"a.py": "print(b2)\n"})            # a return to older bytes is a new attempt
-        self.assertEqual(3, self.changed(*key)[0])
+        code, out = self.changed(*key)
+        self.assertEqual((3, True), (code, "attempt 5 of 4" in out), out)
         self.mac.write_files({"a.py": GOOD})
         self.assertEqual(0, self.changed(*key)[0])               # a clean run resets the count
         self.mac.write_files({"a.py": "print(b1)\n"})
@@ -238,6 +348,32 @@ class ChangedTests(unittest.TestCase):
         self.mac.write_files({"a.py": GOOD})
         self.assertEqual(0, self.changed()[0])
         self.assertEqual(before, self.snapshot())
+
+
+class SkillConfigTests(unittest.TestCase):
+    """The command of the verify skill that finds a Ruff configuration of the project's own (R-10)."""
+
+    def found(self, files, sub="."):
+        lines = [ln for ln in SKILL.read_text(encoding="utf-8").split("\n") if ln.startswith("git ls-files")]
+        self.assertEqual(2, len(lines))
+        repo = MacRepo(dict(MacRepo.published_files(), **files))
+        self.addCleanup(repo.cleanup)
+        proc = repo.run(["bash", "-c", "\n".join(lines)], check=False, cwd=os.path.join(repo.work, sub))
+        return proc.stdout.decode("utf-8", "replace").strip()
+
+    def test_only_the_three_configuration_names_count(self):
+        section = "[tool.ruff]\n"
+        self.assertEqual("", self.found({"sample-pyproject.toml": section, "my-ruff.toml": "", "x.py": GOOD}))
+        self.assertNotEqual("", self.found({"pyproject.toml": section}))
+        self.assertNotEqual("", self.found({"pkg/pyproject.toml": section}))
+        self.assertNotEqual("", self.found({".ruff.toml": ""}))
+
+    def test_a_configuration_under_a_non_ascii_directory_counts(self):
+        self.assertNotEqual("", self.found({"каталог/ruff.toml": ""}))
+
+    def test_a_run_from_a_subdirectory_sees_the_whole_repository(self):
+        self.assertNotEqual("", self.found({"ruff.toml": "", "sub/x.py": GOOD}, sub="sub"))
+        self.assertNotEqual("", self.found({"pyproject.toml": "[tool.ruff]\n", "sub/x.py": GOOD}, sub="sub"))
 
 
 if __name__ == "__main__":

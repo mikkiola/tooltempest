@@ -102,7 +102,8 @@ jobs:
           # --full-history: no history simplification, so each commit of the range is looked at, as the judge does.
           if changed="$(git log --full-history --diff-merges=first-parent --format= --name-only $range -- \
               scripts/codecheck.py scripts/codecheck_launch.py scripts/tooling_core/objects.py tests/codecheck \
-              tests/tooling/test_objects.py .github/workflows/code-check.yml)"; then
+              tests/tooling/test_objects.py \
+              tests/tooling/tooling_helpers.py .github/workflows/code-check.yml)"; then
             if [ -z "$changed" ]; then
               echo "CANDIDATE SKIP $head: the checked commits change no file of the checker"; exit 0
             fi
