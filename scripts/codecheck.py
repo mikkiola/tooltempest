@@ -502,23 +502,30 @@ def _commit_findings(store, reader, worktree, ruff, cwd, committed, scanned):
     """What the task commits hold and the work-tree check did not report: [(path, code, message, still)].
 
     A finding of a commit is still in the work tree only when the same rule and message sit on the line that
-    the diff from that commit maps to its line. `still` tells that the work tree holds it, in a file that does
-    not differ from the task base, so the work-tree check did not look at it.
+    the diff from that commit maps to its line. A file that is gone from the work tree is followed to the name
+    that Git's rename detection gives it against that commit. `still` tells that the work tree holds it, in a
+    file that does not differ from the task base, so the work-tree check did not look at it.
     """
-    found, seen, blobs, maps = [], set(), {}, {}
+    found, seen, blobs, maps, renames = [], set(), {}, {}, {}
     for commit, path, line, code, message in committed:
-        if path not in blobs:
-            data = _work_content(worktree, path)
-            blobs[path] = (data, [] if data is None else run_ruff(ruff, data, path, cwd))
-        data, here = blobs[path]
+        now = path
+        if _work_content(worktree, path) is None:
+            if commit not in renames:
+                renames[commit] = {old: new for new, old in _task_files(reader, worktree, commit)
+                                   if old and old != new}
+            now = renames[commit].get(path, path)
+        if now not in blobs:
+            data = _work_content(worktree, now)
+            blobs[now] = (data, [] if data is None else run_ruff(ruff, data, now, cwd))
+        data, here = blobs[now]
         still = False
         if data is not None:
             oid = store.resolve(commit, path).oid
-            if (path, oid) not in maps:
-                maps[path, oid] = _lines_between(data, store.read_blob(oid))   # {commit line: work line}
-            there = maps[path, oid].get(line)
+            if (now, oid) not in maps:
+                maps[now, oid] = _lines_between(data, store.read_blob(oid))   # {commit line: work line}
+            there = maps[now, oid].get(line)
             still = any(at == there and _identity(c, m) == _identity(code, message) for at, c, m in here)
-        if still and path in scanned:
+        if still and now in scanned:
             continue  # reported by the work-tree check as new or old
         key = (path, _identity(code, message), still)
         if key not in seen:
@@ -532,7 +539,11 @@ def _attempt_path(directory, key):
 
 
 def _count_attempt(directory, key, digest):
-    """Store the attempt of this key. A run with the stored hash adds nothing. Returns the count."""
+    """Store the attempt of this key. A run with the stored hash adds nothing.
+
+    Returns (count, None), or (count, the error) when the new count could not be stored: the count of this
+    run stands either way.
+    """
     path = _attempt_path(directory, key)
     stored = {}
     try:
@@ -545,12 +556,15 @@ def _count_attempt(directory, key, digest):
     count = stored.get("count", 0) if isinstance(stored.get("count", 0), int) else 0
     if stored.get("hash") != digest:
         count += 1
-        os.makedirs(directory, exist_ok=True)
-        tmp = path + ".tmp-%d" % os.getpid()
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump({"hash": digest, "count": count}, handle)
-        os.replace(tmp, path)
-    return count
+        try:
+            os.makedirs(directory, exist_ok=True)
+            tmp = path + ".tmp-%d" % os.getpid()
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump({"hash": digest, "count": count}, handle)
+            os.replace(tmp, path)
+        except OSError as exc:
+            return count, exc
+    return count, None
 
 
 def _reset_attempt(directory, key):
@@ -618,12 +632,10 @@ def changed_check(store, reader, request, out):
     if new:
         code = 1
         if key and directory:
-            attempts = 0
-            try:
-                attempts = _count_attempt(directory, key, digest.hexdigest())
-                out.write("CODE CHECK attempt %d of %d\n" % (attempts, ATTEMPTS_LIMIT))
-            except OSError as exc:   # the breakage stands whether or not its count was stored
-                out.write("WARNING: the attempt count was not stored: %s\n" % exc)
+            attempts, error = _count_attempt(directory, key, digest.hexdigest())
+            if error:
+                out.write("WARNING: the attempt count was not stored: %s\n" % error)
+            out.write("CODE CHECK attempt %d of %d\n" % (attempts, ATTEMPTS_LIMIT))
             if attempts >= ATTEMPTS_LIMIT:
                 out.write("ASK THE OWNER: %d counted runs with breakage; stop and ask\n" % attempts)
                 code = 3

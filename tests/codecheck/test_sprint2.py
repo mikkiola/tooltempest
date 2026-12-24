@@ -303,6 +303,36 @@ class ChangedTests(unittest.TestCase):
         self.assertEqual(1, code, out)
         self.assertIn("WARNING:", out)
 
+    def test_a_count_that_cannot_be_stored_still_asks_at_the_fourth_attempt(self):
+        self.installed()
+        for number in (1, 2, 3):
+            self.mac.write_files({"a.py": "print(b%d)\n" % number})
+            self.assertEqual(1, self.changed("--session", "k4")[0])
+        os.chmod(self.attempts_dir(), 0o500)                   # readable, not writable
+        self.addCleanup(os.chmod, self.attempts_dir(), 0o700)
+        for number in (4, 5):
+            self.mac.write_files({"a.py": "print(b%d)\n" % number})
+            code, out = self.changed("--session", "k4")
+            self.assertEqual(3, code, out)
+            self.assertIn("WARNING:", out)
+
+    def assert_renamed_once(self, commit_the_rename):
+        self.installed()
+        self.mac.commit({"a.py": BAD + GOOD}, "task")
+        self.mac.git("mv", "a.py", "b.py")
+        if commit_the_rename:
+            self.mac.git("commit", "-q", "-m", "rename")
+        code, out = self.changed()
+        self.assertEqual(1, code, out)
+        self.assertIn("BLOCKED work-tree b.py:1 F821", out)
+        self.assertNotIn("a task commit holds", out)
+
+    def test_a_renamed_file_reports_a_held_finding_once(self):
+        self.assert_renamed_once(False)
+
+    def test_a_file_renamed_in_a_task_commit_reports_a_held_finding_once(self):
+        self.assert_renamed_once(True)
+
     def attempts_dir(self):
         return os.path.join(self.mac.common, "codecheck", "attempts")
 
