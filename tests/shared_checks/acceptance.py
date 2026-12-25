@@ -174,7 +174,8 @@ class Lab:
         for label, rev in (("old", self.args.old), ("new", self.args.new), ("wrong", self.args.wrong)):
             path = os.path.join(self.dir, "src-" + label)
             self.sh(["git", "clone", "-q", "--no-checkout", tt, path])
-            self.sh(["git", "checkout", "-q", "--detach", rev], cwd=path)
+            oid = self.out(["git", "rev-parse", "--verify", rev + "^{commit}"], tt)  # a branch name is resolved in TT_REPO
+            self.sh(["git", "checkout", "-q", "--detach", oid], cwd=path)
             self.src[label], self.commit_of[label] = path, self.out(["git", "rev-parse", "HEAD"], path)
         self.old = os.path.join(self.dir, "c-old")
         self.sh(["git", "clone", "-q", os.path.abspath(self.args.consumer), self.old])
