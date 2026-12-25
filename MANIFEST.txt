@@ -23,6 +23,7 @@ scripts/docops_core/impact.py
 scripts/docops_core/policy.py
 scripts/docops_core/specparse.py
 scripts/evidence.py
+scripts/shared_checks.py
 scripts/test_adr_citation_check.py
 scripts/tooling.py
 scripts/tooling_core/__init__.py
