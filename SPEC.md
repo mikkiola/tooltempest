@@ -37,7 +37,7 @@ The requirements source is `docs/goals/tooltempest-goal-code-check-v1.0.2.md` (t
 - OD-21: A push that adds and changes no Python file also ends NOT CHECKED when the Mac cannot do the check or cannot confirm that the push holds no Python file, for example when a new install is needed or data is damaged. Source: the Owner's approval of 2026-12-16, recorded as version 1.0.3 in the Russian goal document (the repository goal file is at 1.0.2).
 - OD-22: E-01 to E-04 (journal, hints, rule proposals) move to a separate experiment after this task. Their requirements and acceptance criteria stay, and none is marked done. R-12 stays mandatory in this task. Source: the Owner's message in the project thread, 2026-12-25.
 - OD-23: When the number of repair attempts cannot be controlled, automatic repair stops with a message that says why. Source: the Owner's message in the project thread, 2026-12-25.
-- OD-24: the two trial cases of R-12 leave the rules unchanged. A call with a wrong number of arguments passes the check: no blocking rule covers it, and type checking is out of the goal's scope; this is a recorded limit. The false block on a name that the code creates through `globals()` stays, as OD-11 already decides. Source: the Owner's message in the project thread, 2026-12-25.
+- OD-24: the two trial cases of R-12 leave the rules unchanged. A call with a wrong number of arguments passes the check: Ruff 0.17.7 has no rule for it, and type checking is out of the goal's scope; this is a recorded limit. The false block on a name that the code creates through `globals()` stays, as OD-11 already decides. Source: the Owner's message in the project thread, 2026-12-25.
 
 ## Tech Stack
 
@@ -324,7 +324,7 @@ sprint starts. With no guess and no conflict, the sprint starts.
 - [ ] Command changed, verify skill text, and case records: R-09, R-10, R-12 (risk: high)
   verify: python3 -B -m unittest discover -s tests/codecheck -t tests/codecheck
   done-when: the suite exits 0, and `python3 -B tests/codecheck/acceptance.py R-09`, `acceptance.py R-09 attempts`, `acceptance.py R-10`, and `acceptance.py R-12` exit 0 (the Owner decides the two cases of R-12 in a disposable copy first; the parts of R-09 and R-10 that need the wrapper or the installed `/verify` wait for Activation steps 10 and 11)
-  status: command and skill text published at ab4c9ce; R-12 and the counter stop of OD-23 not published
+  status: command and skill text published at ab4c9ce; R-12 and the counter stop of OD-23 implemented, external review pending
   drift: goal 0.0, constraint 0.0, scope 0.0, combined 0.0
 - [ ] GitHub workflow with the choice of C, the judge step, and the candidate step that also runs when the judge is red, alone in the last commit of the sprint: R-04, R-11 (the sub-check candidate) (risk: high)
   verify: python3 -B -m unittest discover -s tests/codecheck -t tests/codecheck
