@@ -85,17 +85,17 @@ Before each sprint: `git status` is clean in the working copy, the baseline is T
 - [ ] Shared file `scripts/shared_checks.py` with its test suite, the manifest entry and the CLAUDE.md line for the suite: G-1, G-3, G-4, G-7, G-8 (risk: high)
   verify: python3 -B -m unittest discover -s tests/shared_checks -t tests/shared_checks
   done-when: the suite exits 0 and `python3 scripts/check_manifest.py` exits 0
-  status: implemented; external review pass 2 pending
+  status: implemented; external review pass 2 done; findings fixed; acceptance run on Linux and macOS
   drift: goal 0.0, constraint 0.0, scope 0.0, combined 0.0
 - [ ] Acceptance harness and the experiment on isolated copies, with the eight scenarios and the rollback: G-2, G-3, G-5, G-6, G-10, G-12 (risk: high)
   verify: python3 -B tests/shared_checks/acceptance.py --tt . --old 0e96660 --new NEW --wrong ab4c9ce --consumer CLONE
   done-when: the command of the Acceptance section prints `RESULT: PASS`; `--out DIR` writes the records of R-C
-  status: implemented; external review pass 2 pending
+  status: implemented; external review pass 2 done; findings fixed; acceptance run on Linux and macOS
   drift: goal 0.0, constraint 0.0, scope 0.0, combined 0.0
 - [ ] ADR and contract text: G-9, G-11 (risk: low)
   verify: python3 scripts/check_manifest.py
   done-when: the two grep rows of the Acceptance table print their lines and DocOps `check --tree HEAD` exits 0
-  status: implemented; external review pass 2 pending
+  status: implemented; external review pass 2 done; findings fixed; acceptance run on Linux and macOS
   drift: goal 0.0, constraint 0.0, scope 0.0, combined 0.0
 
 ## Open Questions / Decisions Needed
