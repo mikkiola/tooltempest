@@ -5,6 +5,7 @@
 
 A consumer's pre-push hook calls this after its own pin check (`tt_pin_check.py push`, which must stay the
 first step) and after its own checks. The hook saves Git's pre-push input and gives it here on standard input.
+For a zero-byte input the pin check does not run, so the hook must not call this installed file either.
 
 The file reads that input once and gives every check in CHECKS the complete input, byte for byte, on the
 check's own standard input, so a check that reads the pushed commits reads exactly what Git passed. Every

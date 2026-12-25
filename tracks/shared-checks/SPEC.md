@@ -33,17 +33,18 @@ Adding a shared check is adding a row to the table in ToolTempest (G-1, G-8). Th
 
 ### Hook of a project after the transition
 
-The project hook keeps: copying Git's input to a private file, the pin check as the first step (G-12), the project's own checks (here the gitleaks call), and one call of the shared file with the saved input. The order of the observable steps stays pin check, own checks, ADR citation, DocOps (G-2).
+The project hook keeps: copying Git's input to a private file, the pin check as the first step (G-12), the project's own checks (here the gitleaks call), and one call of the shared file with the saved input. For a zero-byte input neither the pin check nor the shared file runs, and one line reports both as N/A: no installed file runs before the pin check. The order of the observable steps stays pin check, own checks, ADR citation, DocOps (G-2).
 
 ### Rollback
 
-Return the hook and `.tooltempest.lock` of the project to the previous commit, run `materialize --apply` at the previous pin, then remove the installed files that the new pin added and the previous manifest does not list (`materialize` never removes a file, by design), then `verify` and the eight scenarios again. This procedure is part of the experiment, not a new tool.
+Return the hook and `.tooltempest.lock` of the project to the previous commit, run `materialize --apply` at the previous pin, then remove the files that the new install receipt lists and the previous one does not (`materialize` never removes a file, by design), then `verify` and the eight scenarios again. This procedure is part of the experiment, not a new tool.
 
 ## Detailed Requirements
 
 - R-A: The shared file is listed in `MANIFEST.txt` and passes `scripts/check_manifest.py`.
 - R-B: A project hook that calls the shared file does not contain the ADR check command or the DocOps command (G-8). Measured by a line count and a grep on the Archi-KG copy, before and after.
-- R-C: The acceptance harness records, for each scenario and for both hooks, the ordered list of checks started, the SHA-256 of the input each received, each exit status, the findings printed, and the push verdict. It records them through shims on `PATH` that exist only in the experiment directory; the working systems get no new log (G-10).
+- R-C: The acceptance harness records, for each scenario and for both sides, the checks in start order, the kind and the SHA-256 of the raw input each received, each exit status, both output streams, and the push verdict. It records them through shims on `PATH` that exist only in the experiment directory; the working systems get no new log (G-10). The own check of the project (gitleaks) is a stub. The interleaving of the two streams of one check is not compared.
+- R-E: Each record is checked alone against the expected verdict, reason, input bytes and start order; the two sides are then compared, and only the differences that the harness declares are accepted (the derived hook lines, the invocation of the shared file, a pipe instead of the saved file as the input of the ADR and DocOps checks, and, for a repin that changes a declared file, the provenance word of the wrong-pin refusal).
 - R-D: The G-10 test is added to the repin evidence of `docs/tooltempest/consumer-contract.md` (G-11).
 
 ## Security Considerations
@@ -52,22 +53,22 @@ The shared file adds no network call and no write. It is an installed file, cove
 
 ## Acceptance
 
-Each check runs in a disposable directory with a disposable bare remote and a throwaway `HOME`; the "network" is a local path. Consumer fixture: a clone of Archi-KG origin/main (`83043a3`, pin `0e96660`). NEW is a ToolTempest commit that differs from `0e96660` by the shared file and its manifest line only.
+Each check runs in a disposable directory with a disposable bare remote and a throwaway `HOME`; the "network" is a local path. Consumer fixture: a clone of Archi-KG origin/main (`83043a3`, pin `0e96660`). NEW is a ToolTempest commit that differs from `0e96660` by the shared file and its manifest line only; OTHER is `ab4c9ce`. `ACC` stands for `python3 -B tests/shared_checks/acceptance.py --tt . --old 0e96660 --new NEW --wrong ab4c9ce --consumer CLONE`.
 
 | Requirement | Check command | Expected result |
 |---|---|---|
 | G-1 | `python3 -B -m unittest discover -s tests/shared_checks -t tests/shared_checks` (test `test_add_check_is_one_row_and_needs_no_hook_change`) | A third check added as one row of the table runs on the next push; no hook text is involved |
-| G-2 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-2/G-3/G-10 | Old and new hook start the same checks in the same order and give the same verdict in all eight scenarios; the result line is PASS |
-| G-3 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-2/G-3/G-10 | Every check of a run received the same input; the input of the old and the new hook is equal after commit ids are replaced by symbols |
-| G-4 | the unit suite (missing file, missing interpreter) and `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-4 | The shared script names a check whose file or interpreter is missing; with the installed shared file missing or modified the push is blocked by the pin check, which reports `local integrity FAILED` |
-| G-5 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-5 | The output order is pin check, gitleaks, shared checks |
-| G-6 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-6 | After the rollback steps the hook, lock, installed files and tracked tree equal the old state, `tooling.py verify` exits 0 and the eight scenarios equal the old records |
+| G-2 | `ACC`, section G-2/G-10 | Every scenario: same verdict, same checks in the same order, same output; no difference beyond the declared ones |
+| G-3 | `ACC`, section G-3/G-4/G-5/G-12 | Every check of every run received exactly the bytes of the push input that Git sends for that push |
+| G-4 | the unit suite (missing file, missing interpreter) and `ACC`, section G-3/G-4/G-5/G-12 | The shared script names a check whose file or interpreter is missing; with the installed shared file missing or modified the push is blocked by the pin check with `local integrity FAILED`, and nothing else starts |
+| G-5 | `ACC`, section G-3/G-4/G-5/G-12 | The own check starts between the pin check and the shared file, and its failure blocks the push while the shared checks still run |
+| G-6 | `ACC`, section G-6 | After the rollback the hook, the lock, the tracked tree and every untracked file (the installer's receipt aside) equal the old state, `materialize` and `verify` exit 0 and every scenario equals the old record |
 | G-7 | `git diff --stat 0e96660 NEW -- scripts schemas MANIFEST.txt` | Only `scripts/shared_checks.py` and its manifest line differ; no change to `tooling.py`, `tooling_core` or bootstrap |
-| G-8 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-8 | No uncommented line of the new hook names the ADR script or `docops.py`; the line counts before and after are printed |
+| G-8 | `ACC`, section G-8 | No uncommented line of the new hook names the ADR script or `docops.py`; the line counts before and after are printed |
 | G-9 | `grep -n 'G-9' docs/adr/0029-*.md` | The ADR states which changes need a project ADR and which do not |
-| G-10 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-2/G-3/G-10 | Per scenario: checks started, input, output, verdict equal; the lines that differ are only wrapper lines, and they are listed |
-| G-11 | `grep -n 'shared_checks' docs/tooltempest/consumer-contract.md` | The repin evidence names the acceptance test for a repin that changes the shared file or a check it calls |
-| G-12 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-12 | The pin check is the first check in every non-empty scenario; with a wrong pin no shared check starts |
+| G-10 | `ACC`, sections G-3/G-4/G-5/G-12 and G-2/G-10 | Each run meets its expected verdict, reason, input and order, and the two sides differ only as declared; the result line is PASS |
+| G-11 | `grep -n 'shared_checks' docs/tooltempest/consumer-contract.md`, and `ACC` on a transitioned consumer (repin mode) | The repin evidence names the test; on a transitioned consumer it passes for a repin that keeps behaviour and fails for one that drops a check |
+| G-12 | `ACC`, section G-3/G-4/G-5/G-12 | The pin check starts first in every non-empty scenario; with a zero-byte input no installed file starts; with a wrong pin no shared check starts |
 
 ## Activation
 
@@ -84,17 +85,17 @@ Before each sprint: `git status` is clean in the working copy, the baseline is T
 - [ ] Shared file `scripts/shared_checks.py` with its test suite, the manifest entry and the CLAUDE.md line for the suite: G-1, G-3, G-4, G-7, G-8 (risk: high)
   verify: python3 -B -m unittest discover -s tests/shared_checks -t tests/shared_checks
   done-when: the suite exits 0 and `python3 scripts/check_manifest.py` exits 0
-  status: not started
+  status: implemented; external review pass 2 pending
   drift: goal 0.0, constraint 0.0, scope 0.0, combined 0.0
 - [ ] Acceptance harness and the experiment on isolated copies, with the eight scenarios and the rollback: G-2, G-3, G-5, G-6, G-10, G-12 (risk: high)
-  verify: python3 -B tests/shared_checks/acceptance.py all
-  done-when: `acceptance.py all` exits 0 and prints the record of R-C for both hooks
-  status: not started
+  verify: python3 -B tests/shared_checks/acceptance.py --tt . --old 0e96660 --new NEW --wrong ab4c9ce --consumer CLONE
+  done-when: the command of the Acceptance section prints `RESULT: PASS`; `--out DIR` writes the records of R-C
+  status: implemented; external review pass 2 pending
   drift: goal 0.0, constraint 0.0, scope 0.0, combined 0.0
 - [ ] ADR and contract text: G-9, G-11 (risk: low)
   verify: python3 scripts/check_manifest.py
   done-when: the two grep rows of the Acceptance table print their lines and DocOps `check --tree HEAD` exits 0
-  status: not started
+  status: implemented; external review pass 2 pending
   drift: goal 0.0, constraint 0.0, scope 0.0, combined 0.0
 
 ## Open Questions / Decisions Needed

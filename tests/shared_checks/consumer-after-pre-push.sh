@@ -10,17 +10,17 @@
 # continue: any other status, and a failure to start a check, block it.
 #
 # One boundary: when Git passes exactly zero bytes (a push with no ref updates)
-# neither the pin check, the ADR citation check nor the checker is invoked and
-# each is reported as N/A; the other safeguards still run and still block.
-# Whitespace-only or malformed input is not empty: the pin check receives it
-# first and can stop the hook; the ADR citation check and the checker follow.
+# no installed file runs: neither the pin check nor the shared checks are
+# invoked, and one line reports them as N/A; the project's own checks still run
+# and still block. Whitespace-only or malformed input is not empty: the pin check
+# receives it first and can stop the hook; the shared checks follow.
 #
-# The checker must receive the original standard input complete and unaltered,
+# The checks must receive the original standard input complete and unaltered,
 # and no earlier step may consume it. The hook therefore copies its input
 # byte-for-byte to a private temporary file inside this worktree's own Git
-# directory first, gives the pin check, the ADR citation check and the checker
-# each its own read of the copy, runs every other step with its input closed
-# (</dev/null). A failure to make the copy blocks the push.
+# directory first, gives the pin check and the shared checks each its own read
+# of the copy, runs every other step with its input closed (</dev/null). A
+# failure to make the copy blocks the push.
 # The copy is removed on exit and on SIGHUP, SIGINT and SIGTERM. SIGKILL cannot
 # be caught: a hook killed that way leaves a pre-push-stdin.* file in the Git
 # directory (harmless to later runs; delete it by hand).
@@ -29,7 +29,7 @@
 # core.hooksPath is `.githooks` (./.githooks/install.sh sets it). Where it is
 # already set, writing or checking out this file activates it at once. For a
 # non-empty input the hook first runs the pin check scripts/tt_pin_check.py,
-# then the shared checker scripts/docops.py, so the pinned payload must be
+# then the shared checks scripts/shared_checks.py, so the pinned payload must be
 # installed and verified first (`scripts/tooling.py materialize --apply`, then
 # `scripts/tooling.py verify`); without it every non-empty push is blocked.
 set -euo pipefail
@@ -117,12 +117,16 @@ else
   echo "[pre-push] WARNING: gitleaks not installed, skipping secret scan."
 fi
 
-# The shared checks (ADR citations and DocOps) are one ToolTempest file. It gives
-# each check the complete saved input and runs every check, also after one failed.
-# A zero-byte input is a no-op there. The file is an installed file: when it is
-# missing or modified, the pin check above or this call blocks the push.
-if ! python3 -B scripts/shared_checks.py pre-push --root "$REPO_ROOT" < "$stdin_file"; then
-  fail=1
+# The shared checks are one ToolTempest file. It gives each check the complete
+# saved input and runs every check, also after one failed. It is an installed
+# file, so it runs only after the pin check above, which did not run for a
+# zero-byte input: then the file is not run either.
+if [ -s "$stdin_file" ]; then
+  if ! python3 -B scripts/shared_checks.py pre-push --root "$REPO_ROOT" < "$stdin_file"; then
+    fail=1
+  fi
+else
+  echo "[pre-push] Pin check and shared checks: N/A -- no ref updates to validate."
 fi
 
 if [ "$fail" -eq 1 ]; then

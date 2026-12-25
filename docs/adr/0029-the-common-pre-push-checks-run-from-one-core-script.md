@@ -11,13 +11,13 @@ Status: Proposed on 2026-12-25 under the task goal version 0.2.0, whose requirem
 
 ## Decision
 
-ToolTempest holds `scripts/shared_checks.py pre-push --root REPO`, a core script listed in `MANIFEST.txt`. It reads the pre-push input once and gives each check of a fixed table, in order, the complete input on the check's own standard input. The table holds the ADR-citation check and the DocOps check. Every check runs, also after one failed, and its output is printed unchanged. A check that cannot start fails and is named. Only when every check exits 0 does the script exit 0. A zero-byte input is N/A for each check and exits 0, as the hooks did.
+ToolTempest holds `scripts/shared_checks.py pre-push --root REPO`, a core script listed in `MANIFEST.txt`. It reads the pre-push input once and gives each check of a fixed table, in order, the complete input on the check's own standard input. The table holds the ADR-citation check and the DocOps check. Every check runs, also after one failed, and its output is printed unchanged. A check that cannot start fails and is named. Only when every check exits 0 does the script exit 0. A zero-byte input is N/A for each check and exits 0, as the hooks did. That is a second line only: a project hook does not call the script for a zero-byte input, because the pin check does not run then and no installed file may run before it.
 
-A project hook keeps: saving the input, the pin check as the first step, the project's own checks, and one call of this script with the saved input. Adding or changing a shared check is a change to the table in ToolTempest and reaches a project by repin.
+A project hook keeps: saving the input, the pin check as the first step, the project's own checks, and one call of this script with the saved input, made only when the pin check ran (a non-empty input). For a zero-byte input the hook prints one N/A line. Adding or changing a shared check is a change to the table in ToolTempest and reaches a project by repin.
 
 Behavior that the projects agreed on and that this script keeps (order, fail-closed, the zero-byte rule) is not re-decided in a project ADR when the implementation changes. A change of that behavior is agreed with the Owner as before. This is goal requirement G-9.
 
-Rollback of a consumer is: restore the previous hook and lock from Git, run `materialize --apply` at the previous pin, remove the installed files that the new pin added and the previous manifest does not list, run `tooling.py verify`. The last removal is a manual step by design.
+Rollback of a consumer is: restore the previous hook and lock from Git, run `materialize --apply` at the previous pin, remove the files that the new install receipt lists and the previous one does not, run `tooling.py verify`. The last removal is a manual step by design.
 
 ## Alternatives & Rationale
 
