@@ -32,6 +32,8 @@ the checker of the new commit gives the same verdicts on the consumer's
 committed tree; the payload paths that differ are within the manifest and the
 materialize dry run shows no conflict; and `tooling.py verify` exits 0.
 
+A repin that changes `scripts/shared_checks.py`, or a check that it calls (`scripts/check-adr-citation.sh`, `scripts/docops.py`), carries one more piece of evidence: the acceptance test of the shared pre-push checks, `python3 -B tests/shared_checks/acceptance.py all`, run with `<current>` as `--old` and `<new>` as `--new` on a clone of the consumer. It compares, for the same set of pushes, the old and the new hook: which checks started and in which order, the input each received, what each printed, and whether the push was allowed. It proves that the two hooks agree on that set of pushes; it does not prove that the set covers every push.
+
 Stop and ask the Owner when the evidence is insufficient, the consumer's
 behavior changed, the lock file shows unrelated changes, or the repin carries a
 change to the contract (a file under `docs/tooltempest/`) or to the client

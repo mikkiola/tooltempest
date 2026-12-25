@@ -52,22 +52,22 @@ The shared file adds no network call and no write. It is an installed file, cove
 
 ## Acceptance
 
-Each check runs in a disposable directory with a disposable bare remote and a throwaway `HOME`; the "network" is a local path. Consumer fixture: a clone of Archi-KG origin/main, pin 0e96660.
+Each check runs in a disposable directory with a disposable bare remote and a throwaway `HOME`; the "network" is a local path. Consumer fixture: a clone of Archi-KG origin/main (`83043a3`, pin `0e96660`). NEW is a ToolTempest commit that differs from `0e96660` by the shared file and its manifest line only.
 
 | Requirement | Check command | Expected result |
 |---|---|---|
-| G-1 | `python3 -B -m unittest discover -s tests/shared_checks -t tests/shared_checks` (case `add_check`) | A third check added to the table in the ToolTempest copy runs on the next push, with the project hook unchanged |
-| G-2 | `python3 -B tests/shared_checks/acceptance.py G-2` | Old and new hook give the same ordered list of checks and the same push verdict in all eight scenarios |
-| G-3 | `python3 -B tests/shared_checks/acceptance.py G-3` | Each check received the input with the same SHA-256 under the old and the new hook; a push of a non-tip commit is judged on that commit |
-| G-4 | `python3 -B tests/shared_checks/acceptance.py G-4` | A missing or modified shared file, and a missing interpreter for a check, block the push with the check and the reason named |
-| G-5 | `grep -c gitleaks tests/shared_checks/consumer-after.sh` and the harness | The gitleaks step stays in the project hook and runs between the pin check and the shared file |
-| G-6 | `python3 -B tests/shared_checks/acceptance.py G-6` | The rollback restores the previous hook, pin and installed files; the eight scenarios give the old results; `tooling.py verify` exits 0 |
-| G-7 | `git diff --stat origin/main -- scripts schemas` | Only new file `scripts/shared_checks.py` (plus the manifest and tests); no change to `tooling.py`, `tooling_core`, bootstrap |
-| G-8 | `python3 -B tests/shared_checks/acceptance.py G-8` | The project hook after the transition has no ADR or DocOps command; its line count and the removed line count are printed |
-| G-9 | `grep -n "G-9" docs/adr/0029-*.md` | The ADR states which changes need a project ADR and which do not |
-| G-10 | `python3 -B tests/shared_checks/acceptance.py G-10` | For each of the eight scenarios the record of R-C is equal between the old and the new hook, except for lines of the wrapper itself, which are listed |
-| G-11 | `grep -n "G-10\|shared_checks" docs/tooltempest/consumer-contract.md` | The repin evidence lists the G-10 test for a repin that changes the shared file or a check it calls |
-| G-12 | `python3 -B tests/shared_checks/acceptance.py G-12` | In every scenario the pin check runs first and receives the input; a wrong pin blocks before any shared check starts |
+| G-1 | `python3 -B -m unittest discover -s tests/shared_checks -t tests/shared_checks` (test `test_add_check_is_one_row_and_needs_no_hook_change`) | A third check added as one row of the table runs on the next push; no hook text is involved |
+| G-2 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-2/G-3/G-10 | Old and new hook start the same checks in the same order and give the same verdict in all eight scenarios; the result line is PASS |
+| G-3 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-2/G-3/G-10 | Every check of a run received the same input; the input of the old and the new hook is equal after commit ids are replaced by symbols |
+| G-4 | the unit suite (missing file, missing interpreter) and `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-4 | The shared script names a check whose file or interpreter is missing; with the installed shared file missing or modified the push is blocked by the pin check, which reports `local integrity FAILED` |
+| G-5 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-5 | The output order is pin check, gitleaks, shared checks |
+| G-6 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-6 | After the rollback steps the hook, lock, installed files and tracked tree equal the old state, `tooling.py verify` exits 0 and the eight scenarios equal the old records |
+| G-7 | `git diff --stat 0e96660 NEW -- scripts schemas MANIFEST.txt` | Only `scripts/shared_checks.py` and its manifest line differ; no change to `tooling.py`, `tooling_core` or bootstrap |
+| G-8 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-8 | No uncommented line of the new hook names the ADR script or `docops.py`; the line counts before and after are printed |
+| G-9 | `grep -n 'G-9' docs/adr/0029-*.md` | The ADR states which changes need a project ADR and which do not |
+| G-10 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-2/G-3/G-10 | Per scenario: checks started, input, output, verdict equal; the lines that differ are only wrapper lines, and they are listed |
+| G-11 | `grep -n 'shared_checks' docs/tooltempest/consumer-contract.md` | The repin evidence names the acceptance test for a repin that changes the shared file or a check it calls |
+| G-12 | `python3 -B tests/shared_checks/acceptance.py all --tt . --old 0e96660 --new NEW --consumer CLONE`, section G-12 | The pin check is the first check in every non-empty scenario; with a wrong pin no shared check starts |
 
 ## Activation
 

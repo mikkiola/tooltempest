@@ -113,6 +113,14 @@ any consumer. It verifies the behaviour of the tool, not that a list of commands
 tests any requirement and not that a record cannot be forged by someone who can
 write the Git directory. Run it after changes to `scripts/evidence.py`.
 
+The shared pre-push checks (`scripts/shared_checks.py`, ADR-0029) have their own suite:
+
+```bash
+python3 -B -m unittest discover -s tests/shared_checks -t tests/shared_checks
+```
+
+It runs the script against throwaway directories with stub checks: the input each check receives, the order, a failing or missing check, an added check, the empty input. `tests/shared_checks/acceptance.py` is not part of the suite; it is the experiment on a consumer clone, run as the contract describes (`python3 -B tests/shared_checks/acceptance.py all --tt . --old OLD --new NEW --consumer CLONE`), in throwaway directories with a throwaway HOME and local bare repositories as the remote.
+
 The distribution suite qualifies what consumers receive:
 
 ```bash
