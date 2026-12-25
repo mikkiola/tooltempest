@@ -156,8 +156,8 @@ behaviour of the check, not that the rule list finds every defect. Run it after 
 launcher, the reader, these tests or that workflow.
 
 CI (`.github/workflows/checks.yml`, ADR-0016) runs `scripts/check_manifest.py`
-and the five suites above as six independent jobs on pull requests to `main`
-and on pushes to `main`. It is not a required check, and a workflow edit
+and five of the suites above (not `tests/shared_checks` and not `tests/codecheck`, which run as said above) as six
+independent jobs on pull requests to `main` and on pushes to `main`. It is not a required check, and a workflow edit
 is validated locally by running its commands (`tests/distribution/test_workflow.py`
 pins them at text level, it is not a YAML validation).
 
