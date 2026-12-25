@@ -28,35 +28,37 @@ The requirements sources are two task goals: the shared checks, version 0.2.0 (t
 
 ### Two ToolTempest commits
 
-A consumer takes the checker from the lock at its local default branch (`docs/adr/0028-a-consumer-takes-the-code-checker-from-the-commit-its-lock-names.md`), and the install step requires that the running launcher equals the launcher of that commit. A consumer therefore cannot install from a commit that its default branch does not name yet. The stage is two ToolTempest commits, published together and taken by the consumer one after the other:
+A consumer takes the checker from the lock at its local default branch (`docs/adr/0028-a-consumer-takes-the-code-checker-from-the-commit-its-lock-names.md`), and the install step requires that the content of the running launcher and reader equals the content of those files at that commit. While the default branch names a commit whose launcher differs, the new launcher cannot be installed. The stage is therefore two ToolTempest commits, published together and taken by the consumer one after the other:
 
 | Commit | Holds | The consumer push that takes it |
 |---|---|---|
 | NEW1 | The launcher changes and the GitHub entry point | Repin, and the hook moved to the shared file (the transition of the first step) |
 | NEW2 | The code check row of the shared file | Repin, and the GitHub workflow |
 
-NEW2 MUST NOT change `scripts/codecheck_launch.py` or `scripts/tooling_core/objects.py`, so the installation made at NEW1 stays valid. Between the two consumer pushes, the Owner runs the install step once in each clone that pushes.
+NEW2 MUST NOT change `scripts/codecheck_launch.py`, `scripts/tooling_core/objects.py`, or the Ruff version that `scripts/codecheck.py` names, so the installation made at NEW1 stays valid. Between the two consumer pushes, the Owner runs the install step once in each clone that pushes ("Activation").
 
 ### Install step when `core.hooksPath` is set
 
 Today `install` stops before any write. After NEW1 it reads the `pre-push` that `core.hooksPath` names:
 
-- It is executable and an uncommented line of it names `scripts/shared_checks.py`: `install` writes the launcher, the reader copy, and the Ruff environment, and writes no hook.
+- It is executable and one of its lines starts, after leading blanks and an optional `if !`, with `python3 -B scripts/shared_checks.py pre-push`, which is the form of the hook of the first step: `install` writes the launcher, the reader copy, and the Ruff environment, and writes no hook.
 - Otherwise: `install` stops as today and writes nothing.
 
 `changed` treats the check as wired when the same hook condition holds and the `scripts/shared_checks.py` of the work tree holds the code check row. Otherwise it reports NOT CHECKED with the reason. In a repository without `core.hooksPath`, the behavior does not change.
 
-The hook condition is a text test. It does not prove that the line runs.
+The hook condition is a text test. It does not prove that the line runs: a hook that exits before the line, or a line in a branch that is not taken, passes it. The acceptance rows K-1 and K-3 show that the line runs in the consumer's hook.
 
 ### Row of the shared file
 
-NEW2 adds one row, after the DocOps row: the installed launcher `codecheck/run` of the Git common directory, with the argument `pre-push`. It receives the push input byte for byte, as each row does. A missing launcher is a failure that names the check and the command `python3 scripts/codecheck_launch.py install`. The switch, the run log, and the verdicts stay in the launcher. The shared file holds no rule of the code check.
+NEW2 adds one row, after the DocOps row: the installed launcher `codecheck/run` of the Git common directory, with the argument `pre-push`. It receives the push input byte for byte, as each row does.
+
+For this row the shared file first reads the switch, with the same command as the managed hook (`codecheck.enabled` of the configuration file of the Git common directory, only the exact value `false`). With the check off it prints `CODE CHECK IS OFF`, starts no file of the installation, and counts the row as passed, so a missing or damaged installation does not keep the check on (R-08 of the root `SPEC.md`). The switch therefore wins over K-3. With the check on, a missing launcher is a failure that names the check and the command `python3 scripts/codecheck_launch.py install`. The other rows run in both cases. The run log and the verdicts stay in the launcher. The shared file holds no rule of the code check.
 
 ### GitHub
 
-NEW1 adds `scripts/codecheck_ci.py`, listed in `MANIFEST.txt`. A consumer workflow checks out the pushed commit with full history, clones ToolTempest, reads the lock of the default branch (for a push to the default branch: of its previous head), checks out that commit in the clone, and runs that commit's `scripts/codecheck_ci.py` with the event fields. The script installs the Ruff version that the checker names and calls `codecheck_launch.py ci` with the clone as the source of the checker. The workflow holds no rule, no file selection, and no version, so a repin does not edit it.
+NEW1 adds `scripts/codecheck_ci.py`, listed in `MANIFEST.txt`. A consumer workflow runs on each push to any branch and on each pull request, with read-only permissions. It checks out the pushed commit, or for a pull request the head SHA of the event, with full history, clones ToolTempest, reads the lock of the default branch (for a push to the default branch: of its previous head), checks out that commit in the clone, and runs that commit's `scripts/codecheck_ci.py` with the event fields. The selection of commits is the one of the root `SPEC.md` ("Selection"), with `base` and `head` for a pull request. The script installs the Ruff version that the checker names and calls `codecheck_launch.py ci` with the clone as the source of the checker. The workflow holds no rule, no file selection, and no version, so a repin does not edit it.
 
-`codecheck_launch.py ci` gets the option `--source DIR` for that clone. Without it, `ci` behaves as today.
+`codecheck_launch.py ci` gets two options. `--source DIR` names that clone, the source of the checker. `--default-head SHA` names the head of the default branch of the consumer, which limits the commit range of a push to another branch. Today `ci` passes the checker commit as that head (`default_head=args.checker`), and the consumer's history does not hold a ToolTempest commit. Without the two options, `ci` behaves as today. The tests of these options use a consumer history and a checker history that share no commit.
 
 ## Detailed Requirements
 
@@ -67,12 +69,14 @@ NEW1 adds `scripts/codecheck_ci.py`, listed in `MANIFEST.txt`. A consumer workfl
 | K-3 | A clone without the installation does not push, and the output names the reason and the command. |
 | K-4 | One install command for each clone. It works with `core.hooksPath` and does not edit the project hook. |
 | K-5 | The switch and the run log work as in ToolTempest. |
-| K-6 | The project has a check on GitHub. |
+| K-6 | The project has a check on GitHub for each push and each pull request. |
 | K-7 | Old code is not cleaned: only changed files are checked. |
 | K-8 | No earlier check is lost. |
 | K-9 | A rollback restores the earlier behavior. |
 
-The rollback reverts the two consumer changes, runs `materialize --apply` and `verify` at the previous pin, removes the files that only the new receipt lists, and the Owner removes the `codecheck/` directory of the Git common directory.
+Before the change, the experiment records whether the Git common directory holds `codecheck/` and the path and hash of each file in it. The rollback reverts the two consumer changes, runs `materialize --apply` at the previous pin, removes the files that only the new receipt lists, then runs `verify` and every scenario, and restores `codecheck/` to the recorded state (removed when it did not exist). The comparison covers the untracked files, as in G-6 of the first step (`tracks/shared-checks/SPEC.md`). On a real clone the Owner does the `codecheck/` part.
+
+The attempt counter of a consumer works only for `changed --session`, which the wrapper outside this repository passes (OD-10 of the root `SPEC.md`). Adding a consumer to that wrapper is a separate task with its own permission; until then the counter is in the delivered code and limits nothing in a consumer. A missed breakage and a false block of a consumer go to its own `docs/code-check-cases.md` (WR-25), which `trial` reads.
 
 ## Security Considerations
 
@@ -86,21 +90,21 @@ Each check runs in a disposable directory with a disposable bare remote and a th
 |---|---|---|
 | K-1 | `ACC`, section K-1 | The code check starts after the pin check; the hook of the clone is byte for byte the hook of the first step |
 | K-2 | `ACC`, section K-2 | Breakage in an intermediate commit stops the push; a fix on disk only does not let it pass; a checker that cannot run stops it |
-| K-3 | `ACC`, section K-3 | Without the installation the push is rejected and the output names `codecheck_launch.py install` |
-| K-4 | `ACC`, section K-4 | `install` with `core.hooksPath` set exits 0, writes no hook, and leaves the project hook unchanged; with a hook that does not call the shared file it stops and writes nothing |
-| K-5 | `ACC`, section K-5 | With the switch off a broken push goes out with `CODE CHECK IS OFF`; with it on the push is rejected; `trial` counts the runs |
-| K-6 | `python3 -B -m unittest discover -s tests/codecheck -t tests/codecheck`, then a green and a red run on a test branch of the consumer, which the Owner permits | The script gives the same verdict as the hook on the same commits; GitHub shows the green and the red run |
+| K-3 | `ACC`, section K-3 | With the check on and without the installation, or with a damaged one, the push is rejected and the output names `codecheck_launch.py install` |
+| K-4 | `ACC`, section K-4 | `install` with `core.hooksPath` set exits 0, writes no hook, and leaves the project hook unchanged; with a hook that holds no line of the required form, a hook that only prints that text included, it stops and writes nothing |
+| K-5 | `ACC`, section K-5 | With the switch off a broken push goes out with `CODE CHECK IS OFF`, also with a missing and with a damaged launcher; with it on the push is rejected; `trial` counts the runs and a false block row of the consumer's case file; `changed --session` with breakage prints the attempt number |
+| K-6 | `python3 -B -m unittest discover -s tests/codecheck -t tests/codecheck`, then a green and a red run on a test branch of the consumer and a pull request from the red one, which the Owner permits | With two unrelated histories the script gives the same verdict as the hook for a push to the default branch, to another branch, and for a pull request range; GitHub shows the green run, the red run, and the red pull request |
 | K-7 | `ACC`, section K-7 | A push goes out while an untouched file holds breakage |
 | K-8 | `ACC`, without `--code-check` and with it | Every earlier scenario keeps its verdict and its checks |
-| K-9 | `ACC`, section K-9 | After the rollback the hook, the lock, and the tracked tree equal the old state, and every scenario equals the old record |
+| K-9 | `ACC`, section K-9 | After the rollback the hook, the lock, the tracked tree, the untracked files (receipt and bytecode caches aside), and `codecheck/` equal the old state, and every scenario equals the old record |
 
 ## Activation
 
 1. Publication of NEW1 and NEW2 to ToolTempest, with the Owner's permission.
-2. The first consumer push: repin to NEW1 and the hook moved to the shared file, with the Owner's permission.
-3. The Owner runs the install step in each clone that pushes.
-4. The second consumer push: repin to NEW2 and the workflow, with the Owner's permission.
-5. The live green and red runs on a test branch, with the Owner's permission.
+2. The first consumer push: repin to NEW1 and the hook moved to the shared file, with the Owner's permission. It MUST reach the default branch of the consumer; a push of another branch does not count.
+3. In each clone that pushes: `git fetch origin`, so that the local default branch names NEW1; the files of NEW1 materialized and the NEW1 commit in the ToolTempest clone (`bootstrap.sh`); then the Owner runs the install step.
+4. The second consumer push: repin to NEW2 and the workflow, with the Owner's permission. A clone that skipped step 3 is rejected with the reason of K-3.
+5. The live runs of K-6 on a test branch and a pull request, with the Owner's permission.
 
 ## Sprint Start
 
