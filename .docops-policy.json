@@ -4,6 +4,10 @@
     {
       "path": "tracks/shared-checks/SPEC.md",
       "track": "shared-checks"
+    },
+    {
+      "path": "tracks/code-check-consumers/SPEC.md",
+      "track": "code-check-consumers"
     }
   ],
   "non_active_specs": []
