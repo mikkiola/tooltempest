@@ -4,13 +4,13 @@
 
 The code check of the root `SPEC.md` runs on each push of a consumer project, called by the shared pre-push file, with the checker of the commit that the project's `.tooltempest.lock` names. The first slice covers one consumer, Archi-KG.
 
-The requirements sources are two task goals: the shared checks, version 0.2.0 (the code check joins as the second step), and `docs/goals/tooltempest-goal-code-check-v1.0.2.md`. The Owner approved the analysis of this stage on 2026-12-25; it states the requirements K-1 to K-9, which this SPEC restates. Where a goal and this SPEC differ, the goal wins and the session stops (SP-12).
+The requirements sources are two task goals: the shared checks, version 0.2.0 (the code check joins as the second step), and `docs/goals/tooltempest-goal-code-check-v1.0.2.md`. The Owner approved the analysis of this stage on 2026-12-25; it states the requirements K-1 to K-9, which this SPEC restates without K-6 (OD-5). Where a goal and this SPEC differ, the goal wins and the session stops (SP-12).
 
 ## Goals
 
-- [ ] The launcher, the shared file, and the GitHub entry point in ToolTempest: K-1 to K-7.
-- [ ] The experiment on an isolated Archi-KG copy: K-1 to K-9.
-- [ ] The real transition of Archi-KG: K-1, K-4, K-6.
+- [ ] The launcher and the shared file in ToolTempest: K-1 to K-5, K-7.
+- [ ] The experiment on an isolated Archi-KG copy: K-1 to K-5, K-7 to K-9.
+- [ ] The real transition of Archi-KG: K-1, K-4.
 
 ## Owner Decisions
 
@@ -18,6 +18,7 @@ The requirements sources are two task goals: the shared checks, version 0.2.0 (t
 - OD-2: The attempt counter and the case records stay part of the code check in a consumer. Source: the shared-checks goal 0.2.0, "What becomes shared".
 - OD-3: The code check is the second step, after the move of Archi-KG to the shared file. Source: the shared-checks goal 0.2.0, "Order of the transition".
 - OD-4: Each push needs the Owner's separate permission. Source: WR-14.
+- OD-5: A consumer gets no check on GitHub in this stage (K-6 of the analysis is out). The check on the Mac is the barrier. The GitHub check returns only on the Owner's decision, when the trial records show the need. This narrows "the check on GitHub" of the shared-checks goal 0.2.0 for a consumer; the next goal version states it after the Owner approves its Russian text. The GitHub check of ToolTempest itself does not change. Source: the Owner's choice on the decision card, 2026-12-25.
 
 ## Tech Stack
 
@@ -32,8 +33,8 @@ A consumer takes the checker from the lock at its local default branch (`docs/ad
 
 | Commit | Holds | The consumer push that takes it |
 |---|---|---|
-| NEW1 | The launcher changes and the GitHub entry point | Repin, and the hook moved to the shared file (the transition of the first step) |
-| NEW2 | The code check row of the shared file | Repin, and the GitHub workflow |
+| NEW1 | The launcher changes | Repin, and the hook moved to the shared file (the transition of the first step) |
+| NEW2 | The code check row of the shared file | Repin |
 
 NEW2 MUST NOT change `scripts/codecheck_launch.py`, `scripts/tooling_core/objects.py`, or the Ruff version that `scripts/codecheck.py` names, so the installation made at NEW1 stays valid. Between the two consumer pushes, the Owner runs the install step once in each clone that pushes ("Activation").
 
@@ -54,12 +55,6 @@ NEW2 adds one row, after the DocOps row: the installed launcher `codecheck/run` 
 
 For this row the shared file first reads the switch, with the same command as the managed hook (`codecheck.enabled` of the configuration file of the Git common directory, only the exact value `false`). With the check off it prints `CODE CHECK IS OFF`, starts no file of the installation, and counts the row as passed, so a missing or damaged installation does not keep the check on (R-08 of the root `SPEC.md`). The switch therefore wins over K-3. With the check on, a missing launcher is a failure that names the check and the command `python3 scripts/codecheck_launch.py install`. The other rows run in both cases. The run log and the verdicts stay in the launcher. The shared file holds no rule of the code check.
 
-### GitHub
-
-NEW1 adds `scripts/codecheck_ci.py`, listed in `MANIFEST.txt`. A consumer workflow runs on each push to any branch and on each pull request, with read-only permissions. It checks out the pushed commit, or for a pull request the head SHA of the event, with full history, clones ToolTempest, reads the lock of the default branch (for a push to the default branch: of its previous head), checks out that commit in the clone, and runs that commit's `scripts/codecheck_ci.py` with the event fields. The selection of commits is the one of the root `SPEC.md` ("Selection"), with `base` and `head` for a pull request. The script installs the Ruff version that the checker names and calls `codecheck_launch.py ci` with the clone as the source of the checker. The workflow holds no rule, no file selection, and no version, so a repin does not edit it.
-
-`codecheck_launch.py ci` gets two options. `--source DIR` names that clone, the source of the checker. `--default-head SHA` names the head of the default branch of the consumer, which limits the commit range of a push to another branch. Today `ci` passes the checker commit as that head (`default_head=args.checker`), and the consumer's history does not hold a ToolTempest commit. Without the two options, `ci` behaves as today. The tests of these options use a consumer history and a checker history that share no commit.
-
 ## Detailed Requirements
 
 | ID | Requirement |
@@ -69,7 +64,6 @@ NEW1 adds `scripts/codecheck_ci.py`, listed in `MANIFEST.txt`. A consumer workfl
 | K-3 | A clone without the installation does not push, and the output names the reason and the command. |
 | K-4 | One install command for each clone. It works with `core.hooksPath` and does not edit the project hook. |
 | K-5 | The switch and the run log work as in ToolTempest. |
-| K-6 | The project has a check on GitHub for each push and each pull request. |
 | K-7 | Old code is not cleaned: only changed files are checked. |
 | K-8 | No earlier check is lost. |
 | K-9 | A rollback restores the earlier behavior. |
@@ -80,7 +74,7 @@ The attempt counter of a consumer works only for `changed --session`, which the 
 
 ## Security Considerations
 
-The push hook gets no new network call. The GitHub job reads the public ToolTempest repository over the network. The launcher that judges a push is installed state in the Git directory, outside the receipt check of the pin check; the checker compares its hash with the launcher of the pinned commit at each run. An agent does not run the install step or change the switch (WR-25).
+The push hook gets no new network call. The launcher that judges a push is installed state in the Git directory, outside the receipt check of the pin check; the checker compares its hash with the launcher of the pinned commit at each run. An agent does not run the install step or change the switch (WR-25).
 
 ## Acceptance
 
@@ -93,7 +87,6 @@ Each check runs in a disposable directory with a disposable bare remote and a th
 | K-3 | `ACC`, section K-3 | With the check on and without the installation, or with a damaged one, the push is rejected and the output names `codecheck_launch.py install` |
 | K-4 | `ACC`, section K-4 | `install` with `core.hooksPath` set exits 0, writes no hook, and leaves the project hook unchanged; with a hook that holds no line of the required form, a hook that only prints that text included, it stops and writes nothing |
 | K-5 | `ACC`, section K-5 | With the switch off a broken push goes out with `CODE CHECK IS OFF`, also with a missing and with a damaged launcher; with it on the push is rejected; `trial` counts the runs and a false block row of the consumer's case file; `changed --session` with breakage prints the attempt number |
-| K-6 | `python3 -B -m unittest discover -s tests/codecheck -t tests/codecheck`, then a green and a red run on a test branch of the consumer and a pull request from the red one, which the Owner permits | With two unrelated histories the script gives the same verdict as the hook for a push to the default branch, to another branch, and for a pull request range; GitHub shows the green run, the red run, and the red pull request |
 | K-7 | `ACC`, section K-7 | A push goes out while an untouched file holds breakage |
 | K-8 | `ACC`, without `--code-check` and with it | Every earlier scenario keeps its verdict and its checks |
 | K-9 | `ACC`, section K-9 | After the rollback the hook, the lock, the tracked tree, the untracked files (receipt and bytecode caches aside), and `codecheck/` equal the old state, and every scenario equals the old record |
@@ -103,8 +96,7 @@ Each check runs in a disposable directory with a disposable bare remote and a th
 1. Publication of NEW1 and NEW2 to ToolTempest, with the Owner's permission.
 2. The first consumer push: repin to NEW1 and the hook moved to the shared file, with the Owner's permission. It MUST reach the default branch of the consumer; a push of another branch does not count.
 3. In each clone that pushes: `git fetch origin`, so that the local default branch names NEW1; the files of NEW1 materialized and the NEW1 commit in the ToolTempest clone (`bootstrap.sh`); then the Owner runs the install step.
-4. The second consumer push: repin to NEW2 and the workflow, with the Owner's permission. A clone that skipped step 3 is rejected with the reason of K-3.
-5. The live runs of K-6 on a test branch and a pull request, with the Owner's permission.
+4. The second consumer push: repin to NEW2, with the Owner's permission. A clone that skipped step 3 is rejected with the reason of K-3.
 
 ## Sprint Start
 
@@ -114,7 +106,7 @@ Before each sprint, `git status` is clean in the working copy and `python3 scrip
 
 ### Sprint 1
 
-- [ ] NEW1: install and `changed` with `core.hooksPath`, `ci --source`, `scripts/codecheck_ci.py`, their tests, the manifest, README, the root `SPEC.md` text of R-03, and the decision record: K-4, K-6 (risk: high)
+- [ ] NEW1: install and `changed` with `core.hooksPath`, their tests, README, the root `SPEC.md` text of R-03, and the decision record: K-4 (risk: high)
   verify: python3 -B -m unittest discover -s tests/codecheck -t tests/codecheck
   done-when: the suite exits 0 and `python3 scripts/check_manifest.py` exits 0
   status: not started
