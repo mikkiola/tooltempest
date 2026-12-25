@@ -17,7 +17,7 @@ A project hook keeps: saving the input, the pin check as the first step, the pro
 
 Behavior that the projects agreed on and that this script keeps (order, fail-closed, the zero-byte rule) is not re-decided in a project ADR when the implementation changes. A change of that behavior is agreed with the Owner as before. This is goal requirement G-9.
 
-Rollback of a consumer is: restore the previous hook and lock from Git, run `materialize --apply` at the previous pin, remove the files that the new install receipt lists and the previous one does not, run `tooling.py verify`. The last removal is a manual step by design.
+Rollback of a consumer is: revert the whole change that moved it (hook, lock, ignore line), note before reinstalling which files the new install receipt lists and the previous one does not, run `materialize --apply` at the previous pin, remove those files, run `tooling.py verify`, and confirm the previous behavior with the same set of pushes. The removal is a manual step by design.
 
 ## Alternatives & Rationale
 

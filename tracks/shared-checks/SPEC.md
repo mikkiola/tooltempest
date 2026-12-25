@@ -37,13 +37,13 @@ The project hook keeps: copying Git's input to a private file, the pin check as 
 
 ### Rollback
 
-Return the hook and `.tooltempest.lock` of the project to the previous commit, run `materialize --apply` at the previous pin, then remove the files that the new install receipt lists and the previous one does not (`materialize` never removes a file, by design), then `verify` and the eight scenarios again. This procedure is part of the experiment, not a new tool.
+Revert the whole change that moved the project (hook, `.tooltempest.lock`, ignore line), note which files the new install receipt lists and the previous one does not, run `materialize --apply` at the previous pin, then remove those files (`materialize` never removes a file, by design), then `verify` and the eight scenarios again. This procedure is part of the experiment, not a new tool.
 
 ## Detailed Requirements
 
 - R-A: The shared file is listed in `MANIFEST.txt` and passes `scripts/check_manifest.py`.
 - R-B: A project hook that calls the shared file does not contain the ADR check command or the DocOps command (G-8). Measured by a line count and a grep on the Archi-KG copy, before and after.
-- R-C: The acceptance harness records, for each scenario and for both sides, the checks in start order, the kind and the SHA-256 of the raw input each received, each exit status, both output streams, and the push verdict. It records them through shims on `PATH` that exist only in the experiment directory; the working systems get no new log (G-10). The own check of the project (gitleaks) is a stub. The interleaving of the two streams of one check is not compared.
+- R-C: The acceptance harness records, for each scenario and for both sides, the checks in start order, the kind and the SHA-256 of the raw input each received, each exit status, both output streams, and the push verdict. It records them through shims on `PATH` that exist only in the experiment directory; the working systems get no new log (G-10). The own check of the project (gitleaks) is a stub. A start of an installed file through an absolute interpreter path is not seen. The interleaving of the two streams of one check is not compared.
 - R-E: Each record is checked alone against the expected verdict, reason, input bytes and start order; the two sides are then compared, and only the differences that the harness declares are accepted (the derived hook lines, the invocation of the shared file, a pipe instead of the saved file as the input of the ADR and DocOps checks, and, for a repin that changes a declared file, the provenance word of the wrong-pin refusal).
 - R-D: The G-10 test is added to the repin evidence of `docs/tooltempest/consumer-contract.md` (G-11).
 
@@ -59,10 +59,10 @@ Each check runs in a disposable directory with a disposable bare remote and a th
 |---|---|---|
 | G-1 | `python3 -B -m unittest discover -s tests/shared_checks -t tests/shared_checks` (test `test_add_check_is_one_row_and_needs_no_hook_change`) | A third check added as one row of the table runs on the next push; no hook text is involved |
 | G-2 | `ACC`, section G-2/G-10 | Every scenario: same verdict, same checks in the same order, same output; no difference beyond the declared ones |
-| G-3 | `ACC`, section G-3/G-4/G-5/G-12 | Every check of every run received exactly the bytes of the push input that Git sends for that push |
+| G-3 | `ACC`, section G-3/G-4/G-5/G-12 | Every check that reads the push input (pin check, shared file, ADR, DocOps) received exactly the bytes that Git sends for that push; the own check gets no input; a push is judged on the pushed commit when the work tree differs from it |
 | G-4 | the unit suite (missing file, missing interpreter) and `ACC`, section G-3/G-4/G-5/G-12 | The shared script names a check whose file or interpreter is missing; with the installed shared file missing or modified the push is blocked by the pin check with `local integrity FAILED`, and nothing else starts |
 | G-5 | `ACC`, section G-3/G-4/G-5/G-12 | The own check starts between the pin check and the shared file, and its failure blocks the push while the shared checks still run |
-| G-6 | `ACC`, section G-6 | After the rollback the hook, the lock, the tracked tree and every untracked file (the installer's receipt aside) equal the old state, `materialize` and `verify` exit 0 and every scenario equals the old record |
+| G-6 | `ACC`, section G-6 | After the rollback the hook, the lock, the tracked tree and every untracked file (the installer's receipt and Python bytecode caches aside) equal the old state, `materialize` and `verify` exit 0 and every scenario equals the old record |
 | G-7 | `git diff --stat 0e96660 NEW -- scripts schemas MANIFEST.txt` | Only `scripts/shared_checks.py` and its manifest line differ; no change to `tooling.py`, `tooling_core` or bootstrap |
 | G-8 | `ACC`, section G-8 | No uncommented line of the new hook names the ADR script or `docops.py`; the line counts before and after are printed |
 | G-9 | `grep -n 'G-9' docs/adr/0029-*.md` | The ADR states which changes need a project ADR and which do not |

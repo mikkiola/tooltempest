@@ -16,8 +16,8 @@ scenario). REPO is a clone of the consumer; only its committed HEAD is used. Two
 Everything happens under a temporary directory: a throwaway HOME with a cache that is a clone of TT_REPO, local
 bare repositories as the "remote", and shims named `bash`, `python3` and `gitleaks` at the front of PATH. A shim
 records, in start order, the arguments, the kind of standard input (file or pipe), the SHA-256 of its raw bytes,
-the exit status and both output streams of each check script (an argument that starts with `scripts/`), and runs
-the real program on the same input. The `gitleaks` shim is a stub: it stands for the consumer's own check and no
+the exit status and both output streams of each start of `bash` or `python3` on a path under `scripts/`, and runs
+the real program on the same input. A start through an absolute interpreter path is not seen. The `gitleaks` shim is a stub: it stands for the consumer's own check and no
 real secret scan runs. The shims exist only in this directory: the working systems get no log. No network is used
 and no repository other than the temporary clones is written.
 
@@ -27,7 +27,7 @@ Only the differences declared in EXPECTED DIFFERENCES below are accepted. Commit
 side's own pin are replaced by symbols; every other id stays literal, so an unexpected one is a difference.
 The rollback of the new side is then performed and the scenarios run again on it.
 
-Limits: the interleaving of a check's stdout with its stderr is not compared; a set of pushes is not every push.
+Limits: an installed file that the hook starts in a way the shims do not see (above); the interleaving of a check's stdout with its stderr is not compared; a set of pushes is not every push.
 """
 import argparse
 import hashlib
@@ -46,7 +46,11 @@ import hashlib, json, os, stat, subprocess, sys
 REAL = {{"bash": "/bin/bash", "python3": "{py}"}}
 name = os.path.basename(sys.argv[0])
 args = sys.argv[1:]
-if name != "gitleaks" and not any(a.startswith("scripts/") for a in args):
+def is_script(arg):  # any spelling of a path under scripts/: scripts/x, ./scripts/x, /repo/scripts/x
+    path = os.path.normpath(arg)
+    return path.startswith("scripts/") or "/scripts/" in path
+
+if name != "gitleaks" and not any(is_script(a) for a in args):
     os.execv(REAL[name], [REAL[name]] + args)
 
 def emit(record):
@@ -78,7 +82,7 @@ sys.exit(code)
 """
 
 SCENARIOS = ["clean", "docops", "adr", "both", "wrong-pin", "empty", "missing", "modified"]  # the eight of the goal
-EXTRA = ["own-check-fails"]
+EXTRA = ["own-check-fails", "dirty-copy", "dirty-fix"]  # the last two: the pushed commit and the work tree differ
 RUNNER = ["missing-runner", "modified-runner"]
 INTEGRITY = "local integrity      FAILED"
 ZERO = "0" * 40
@@ -94,9 +98,24 @@ EXPECT = {
     "missing": (False, ["[tt-pin] BLOCKED", INTEGRITY]),
     "modified": (False, ["[tt-pin] BLOCKED", INTEGRITY]),
     "own-check-fails": (False, ["gitleaks found a potential secret"]),
+    "dirty-copy": (True, ["All hard checks passed"]),
+    "dirty-fix": (False, ["See ADR-0001."]),
     "no-gitleaks": (True, ["gitleaks not installed", "All hard checks passed"]),
     "missing-runner": (False, ["[tt-pin] BLOCKED", INTEGRITY]),
     "modified-runner": (False, ["[tt-pin] BLOCKED", INTEGRITY]),
+}
+# name: role -> (exit status, what that check itself must print). A role that is not named must exit 0.
+REASONS = {
+    "docops": {"docops": (1, ["OUT_OF_SCOPE_SPEC"])},
+    "adr": {"adr": (1, ["See ADR-0001."])},
+    "both": {"adr": (1, ["See ADR-0001."]), "docops": (1, ["OUT_OF_SCOPE_SPEC"])},
+    "dirty-fix": {"adr": (1, ["See ADR-0001."])},
+    "wrong-pin": {"pin": (1, ["pinned commit <WRONG12> has", "`tooling.py verify` exited 1 (" + INTEGRITY])},
+    "missing": {"pin": (1, ["`tooling.py verify` exited 1 (" + INTEGRITY])},
+    "modified": {"pin": (1, ["`tooling.py verify` exited 1 (" + INTEGRITY])},
+    "missing-runner": {"pin": (1, ["`tooling.py verify` exited 1 (" + INTEGRITY])},
+    "modified-runner": {"pin": (1, ["`tooling.py verify` exited 1 (" + INTEGRITY])},
+    "own-check-fails": {"own": (1, [])},
 }
 PIN_BLOCKS = {"wrong-pin", "missing", "modified", "missing-runner", "modified-runner"}
 
@@ -246,7 +265,16 @@ class Lab:
             lock["commit"] = self.commit_of["wrong"]
             self.change(repo, branch, [(".tooltempest.lock", json.dumps(lock, indent=2) + "\n", "w")])
             return branch
-        self.change(repo, branch, {"docops": [spec], "adr": [adr], "both": [spec, adr]}.get(name, [readme]))
+        self.change(repo, branch, {"docops": [spec], "adr": [adr], "both": [spec, adr], "dirty-fix": [adr]}.get(name, [readme]))
+        document = os.path.join(repo, adr[0])
+        if name == "dirty-copy":  # a violation in the work tree only
+            with open(document, "a") as handle:
+                handle.write(adr[1])
+        elif name == "dirty-fix":  # a violation in the commit, gone from the work tree
+            with open(document) as handle:
+                text = handle.read()
+            with open(document, "w") as handle:
+                handle.write(text.replace(adr[1], ""))
         target = os.path.join(repo, "scripts", "shared_checks.py" if name.endswith("-runner") else "check-adr-citation.sh")
         if name.startswith("missing"):
             os.remove(target)
@@ -316,6 +344,9 @@ class Lab:
         return {n: self.scenario(base, pin, n) for n in names}
 
 
+SHARED_ARGV = ["python3", "-B", "scripts/shared_checks.py", "pre-push", "--root", "<REPO>"]
+
+
 def validate(rec, uses_shared):
     """Problems of one record taken alone: verdict, reason, input bytes, order, the wrapper's result."""
     name, problems = rec["name"], []
@@ -336,6 +367,13 @@ def validate(rec, uses_shared):
     for call, what in zip(rec["calls"], roles):
         if what != "own" and call["stdin_sha256"] != rec["sent_sha256"]:
             problems.append("%s did not receive the bytes of the push input" % what)
+        code, needles = REASONS.get(name, {}).get(what, (0, []))
+        if what != "shared":
+            if call.get("rc") != code:
+                problems.append("%s returned %s, expected %s" % (what, call.get("rc"), code))
+            problems += ["%s did not print: %s" % (what, n) for n in needles if n not in call["out"] + call["err"]]
+        elif call["argv"] != SHARED_ARGV:
+            problems.append("the shared file was started as %s" % call["argv"])
     codes = {role(c): c.get("rc") for c in rec["calls"]}
     if "shared" in codes:
         expected_rc = 0 if codes.get("adr") == 0 and codes.get("docops") == 0 else 1
