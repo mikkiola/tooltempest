@@ -1,6 +1,6 @@
 """Tests of scripts/shared_checks.py against throwaway directories with stub checks.
 
-The stubs stand in for scripts/check-adr-citation.sh and scripts/docops.py: each writes the SHA-256 of the
+The stubs stand in for scripts/check-adr-citation.sh, scripts/docops.py, and scripts/codecheck_push.py: each writes the SHA-256 of the
 standard input it received, and exits with the status that its sidecar file holds. No Git, no network, and
 nothing outside the temporary directory is touched.
 """
@@ -26,6 +26,7 @@ with open(os.path.join(here, "..", "trace.txt"), "a") as f:
     f.write("DOCOPS-STUB %s %s\\n" % (hashlib.sha256(data).hexdigest(), " ".join(sys.argv[1:])))
 sys.exit(int(open(os.path.join(here, "..", "docops.status")).read()))
 """
+CODE_STUB = DOCOPS_STUB.replace("DOCOPS-STUB", "CODE-STUB").replace("docops.status", "code.status")
 
 
 def read(path):
@@ -40,8 +41,10 @@ class Case(unittest.TestCase):
         os.makedirs(os.path.join(self.root, "scripts"))
         self.write("scripts/check-adr-citation.sh", ADR_STUB)
         self.write("scripts/docops.py", DOCOPS_STUB)
+        self.write("scripts/codecheck_push.py", CODE_STUB)
         self.write("adr.status", "0")
         self.write("docops.status", "0")
+        self.write("code.status", "0")
         self.script = SCRIPT
 
     def write(self, rel, text):
@@ -68,25 +71,33 @@ class PrePush(Case):
         text = out.stdout.decode()
         self.assertIn("ADR citation check: N/A", text)
         self.assertIn("DocOps check: N/A", text)
+        self.assertIn("Code check: N/A", text)
 
     def test_every_check_gets_the_complete_input_byte_for_byte(self):
         data = b"refs/heads/x 1111 refs/heads/x 0000\n\x00\xff trailing no newline"
         out = self.run_it(data)
         self.assertEqual(out.returncode, 0)
         digest = hashlib.sha256(data).hexdigest()
-        self.assertEqual(self.trace(), ["ADR-STUB " + digest, "DOCOPS-STUB %s check --push-stdin" % digest])
+        self.assertEqual(self.trace(), ["ADR-STUB " + digest, "DOCOPS-STUB %s check --push-stdin" % digest,
+                                        "CODE-STUB %s pre-push" % digest])
 
     def test_whitespace_only_input_is_not_empty(self):
         out = self.run_it(b"\n")
         self.assertEqual(out.returncode, 0)
-        self.assertEqual(len(self.trace()), 2)
+        self.assertEqual(len(self.trace()), 3)
 
     def test_a_failing_first_check_does_not_stop_the_second_and_blocks(self):
         self.write("adr.status", "1")
         out = self.run_it(b"x\n")
         self.assertEqual(out.returncode, 1)
-        self.assertEqual(len(self.trace()), 2)
+        self.assertEqual(len(self.trace()), 3)
         self.assertIn("Blocked by: ADR citation check.", out.stdout.decode())
+
+    def test_a_failing_code_check_blocks_and_is_named(self):
+        self.write("code.status", "2")
+        out = self.run_it(b"x\n")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("Blocked by: Code check.", out.stdout.decode())
 
     def test_both_failing_are_both_named(self):
         self.write("adr.status", "2")
@@ -101,7 +112,7 @@ class PrePush(Case):
         self.assertEqual(out.returncode, 1)
         text = out.stdout.decode()
         self.assertIn("ADR citation check cannot start: scripts/check-adr-citation.sh is missing.", text)
-        self.assertEqual(len(self.trace()), 1)  # the other check still ran
+        self.assertEqual(len(self.trace()), 2)  # the other checks still ran
 
     def test_a_missing_interpreter_blocks_and_names_the_check(self):
         copy = os.path.join(self.root, "copy.py")

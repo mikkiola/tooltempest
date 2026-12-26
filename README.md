@@ -374,6 +374,16 @@ blocking barrier and a GitHub check only shows a red mark afterwards. A push end
 hook no refs, and when the hook starts in another repository than the one that installed it. Turn the check
 off with `git config codecheck.enabled false`.
 
+A consumer whose hook calls the shared file needs no installed launcher: the code check is one row of that file
+(`python3 -B scripts/codecheck_push.py pre-push`, ADR-0030). It checks every Python file of each pushed commit
+with the pinned checker, after the pin check verified the files. It keeps no run log and no attempt counter, and it
+does not check intermediate commits. A clone needs its Ruff environment once for each Ruff version, built by the
+Owner:
+
+```bash
+python3 scripts/codecheck_push.py ruff
+```
+
 ## Scope
 
 This repository holds the four mechanism files described in

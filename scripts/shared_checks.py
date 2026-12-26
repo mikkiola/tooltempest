@@ -30,6 +30,7 @@ sys.dont_write_bytecode = True
 CHECKS = (
     ("ADR citation check", ("bash", "scripts/check-adr-citation.sh")),
     ("DocOps check", ("python3", "-B", "scripts/docops.py", "check", "--push-stdin")),
+    ("Code check", ("python3", "-B", "scripts/codecheck_push.py", "pre-push")),
 )
 
 TAG = "[shared-checks]"

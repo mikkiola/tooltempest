@@ -14,6 +14,7 @@ scripts/check_manifest.py
 scripts/check_mutable_reads.py
 scripts/codecheck.py
 scripts/codecheck_launch.py
+scripts/codecheck_push.py
 scripts/docops.py
 scripts/docops_core/__init__.py
 scripts/docops_core/checks.py

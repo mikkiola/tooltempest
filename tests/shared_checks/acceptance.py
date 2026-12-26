@@ -27,6 +27,11 @@ Only the differences declared in EXPECTED DIFFERENCES below are accepted. Commit
 side's own pin are replaced by symbols; every other id stays literal, so an unexpected one is a difference.
 The rollback of the new side is then performed and the scenarios run again on it.
 
+The code check row (track code-check-consumers) is found from NEW: when it holds scripts/codecheck_push.py, the
+new side gets the ignore line of that file and a Ruff environment in its Git directory (a link to
+CODECHECK_RUFF_ENVS, which must be set), and two more scenarios run on the new side: a push with a broken
+Python file, and a push with the push script cut to nothing.
+
 Limits: an installed file that the hook starts in a way the shims do not see (above); the interleaving of a check's stdout with its stderr is not compared; a set of pushes is not every push.
 """
 import argparse
@@ -84,6 +89,9 @@ sys.exit(code)
 SCENARIOS = ["clean", "docops", "adr", "both", "wrong-pin", "empty", "missing", "modified"]  # the eight of the goal
 EXTRA = ["own-check-fails", "dirty-copy", "dirty-fix"]  # the last two: the pushed commit and the work tree differ
 RUNNER = ["missing-runner", "modified-runner"]
+CODE_ONLY = ["code-breakage", "cut-checker"]  # new side only, when NEW adds the code check row
+CODE_FILE = "scripts/codecheck_push.py"
+CODE_RUN = "[shared-checks] Running Code check (python3 -B scripts/codecheck_push.py pre-push)..."
 INTEGRITY = "local integrity      FAILED"
 ZERO = "0" * 40
 
@@ -103,6 +111,8 @@ EXPECT = {
     "no-gitleaks": (True, ["gitleaks not installed", "All hard checks passed"]),
     "missing-runner": (False, ["[tt-pin] BLOCKED", INTEGRITY]),
     "modified-runner": (False, ["[tt-pin] BLOCKED", INTEGRITY]),
+    "code-breakage": (False, ["F821", "Blocked by: Code check."]),
+    "cut-checker": (False, ["[tt-pin] BLOCKED", INTEGRITY]),
 }
 # name: role -> (exit status, what that check itself must print). A role that is not named must exit 0.
 REASONS = {
@@ -116,8 +126,10 @@ REASONS = {
     "missing-runner": {"pin": (1, ["`tooling.py verify` exited 1 (" + INTEGRITY])},
     "modified-runner": {"pin": (1, ["`tooling.py verify` exited 1 (" + INTEGRITY])},
     "own-check-fails": {"own": (1, [])},
+    "code-breakage": {"code": (1, ["F821", "CODE CHECK BLOCKED"])},
+    "cut-checker": {"pin": (1, ["`tooling.py verify` exited 1 (" + INTEGRITY])},
 }
-PIN_BLOCKS = {"wrong-pin", "missing", "modified", "missing-runner", "modified-runner"}
+PIN_BLOCKS = {"wrong-pin", "missing", "modified", "missing-runner", "modified-runner", "cut-checker"}
 
 # EXPECTED DIFFERENCES of a transition, and nothing else:
 # 1. hook and wrapper lines, as expected_hook_lines() derives them from the old run;
@@ -126,6 +138,8 @@ PIN_BLOCKS = {"wrong-pin", "missing", "modified", "missing-runner", "modified-ru
 # And of a repin that changes a file the lock declares, in either mode:
 # 4. in wrong-pin only, the value of "upstream provenance" in the pin check's refusal (each side declares its own
 #    hash, and the wrong commit does not hold both).
+# And when NEW adds the code check row, in either mode:
+# 5. one start of scripts/codecheck_push.py after the DocOps check, its "Running" line, and its "CODE CHECK" output.
 OLD_RUN = "[pre-push] Running DocOps check (scripts/docops.py check --push-stdin)..."
 OLD_FAIL = "[pre-push] FAIL: the DocOps checker did not return exit status 0."
 OLD_NA = ["[pre-push] ADR citation check: N/A -- no ref updates to validate.",
@@ -149,7 +163,7 @@ def read(path):
 def role(call):
     text = " ".join(call["argv"])
     for key, needle in (("pin", "scripts/tt_pin_check.py"), ("shared", "scripts/shared_checks.py"),
-                        ("adr", "scripts/check-adr-citation.sh"), ("docops", "scripts/docops.py")):
+                        ("adr", "scripts/check-adr-citation.sh"), ("docops", "scripts/docops.py"), ("code", CODE_FILE)):
         if needle in text:
             return key
     return "own" if call["argv"][0] == "gitleaks" else text
@@ -202,6 +216,10 @@ class Lab:
         lock = self.read_lock(self.old)
         if lock["commit"] != self.commit_of["old"]:
             raise SystemExit("the consumer pins %s, not --old %s" % (lock["commit"], self.commit_of["old"]))
+        self.code = {label: os.path.isfile(os.path.join(self.src[label], CODE_FILE)) for label in ("old", "new")}
+        envs = os.environ.get("CODECHECK_RUFF_ENVS")
+        if self.code["new"] and not envs:
+            raise SystemExit("NEW adds the code check: set CODECHECK_RUFF_ENVS to a directory of Ruff environments")
         self.declared = ([lock["path"]] if "path" in lock else []) + [f["path"] for f in lock.get("files", [])]
         self.mode = "repin" if "scripts/shared_checks.py" in read(os.path.join(self.old, ".githooks", "pre-push")) else "transition"
         self.install(self.old, "old")
@@ -214,6 +232,11 @@ class Lab:
             os.chmod(hook, 0o755)
             with open(os.path.join(self.new, ".gitignore"), "a") as handle:
                 handle.write("/scripts/shared_checks.py\n")
+        if self.code["new"]:
+            ignore = os.path.join(self.new, ".gitignore")
+            if "/" + CODE_FILE not in read(ignore).splitlines():
+                with open(ignore, "a") as handle:
+                    handle.write("/%s\n" % CODE_FILE)
         lock["commit"] = self.commit_of["new"]
         if "path" in lock:
             lock["sha256"] = self.blob_sha256(lock["commit"], lock["path"])
@@ -224,6 +247,11 @@ class Lab:
             handle.write("\n")
         self.sh(self.git + ["commit", "-qam", "experiment: %s" % self.mode], cwd=self.new)
         self.install(self.new, "new")
+        if self.code["new"]:
+            os.makedirs(os.path.join(self.new, ".git", "codecheck"), exist_ok=True)
+            link = os.path.join(self.new, ".git", "codecheck", "ruff")
+            if not os.path.lexists(link):
+                os.symlink(os.path.abspath(envs), link)
 
     @staticmethod
     def read_lock(root):
@@ -265,7 +293,9 @@ class Lab:
             lock["commit"] = self.commit_of["wrong"]
             self.change(repo, branch, [(".tooltempest.lock", json.dumps(lock, indent=2) + "\n", "w")])
             return branch
-        self.change(repo, branch, {"docops": [spec], "adr": [adr], "both": [spec, adr], "dirty-fix": [adr]}.get(name, [readme]))
+        broken = ("extra/broken.py", "print(nope)\n", "w")
+        self.change(repo, branch, {"docops": [spec], "adr": [adr], "both": [spec, adr], "dirty-fix": [adr],
+                                   "code-breakage": [broken]}.get(name, [readme]))
         document = os.path.join(repo, adr[0])
         if name == "dirty-copy":  # a violation in the work tree only
             with open(document, "a") as handle:
@@ -276,7 +306,10 @@ class Lab:
             with open(document, "w") as handle:
                 handle.write(text.replace(adr[1], ""))
         target = os.path.join(repo, "scripts", "shared_checks.py" if name.endswith("-runner") else "check-adr-citation.sh")
-        if name.startswith("missing"):
+        if name == "cut-checker":
+            with open(os.path.join(repo, CODE_FILE), "w"):
+                pass
+        elif name.startswith("missing"):
             os.remove(target)
         elif name.startswith("modified"):
             with open(target, "a") as handle:
@@ -347,7 +380,7 @@ class Lab:
 SHARED_ARGV = ["python3", "-B", "scripts/shared_checks.py", "pre-push", "--root", "<REPO>"]
 
 
-def validate(rec, uses_shared):
+def validate(rec, uses_shared, uses_code=False):
     """Problems of one record taken alone: verdict, reason, input bytes, order, the wrapper's result."""
     name, problems = rec["name"], []
     allowed, reasons = EXPECT[name]
@@ -361,7 +394,7 @@ def validate(rec, uses_shared):
     elif name in PIN_BLOCKS:
         want = ["pin"]
     else:
-        want = ["pin"] + ([] if name == "no-gitleaks" else ["own"]) + (["shared"] if uses_shared else []) + ["adr", "docops"]
+        want = ["pin"] + ([] if name == "no-gitleaks" else ["own"]) + (["shared"] if uses_shared else []) + ["adr", "docops"] + (["code"] if uses_code else [])
     if roles != want:
         problems.append("invocations in start order: %s, expected %s" % (roles, want))
     for call, what in zip(rec["calls"], roles):
@@ -376,7 +409,7 @@ def validate(rec, uses_shared):
             problems.append("the shared file was started as %s" % call["argv"])
     codes = {role(c): c.get("rc") for c in rec["calls"]}
     if "shared" in codes:
-        expected_rc = 0 if codes.get("adr") == 0 and codes.get("docops") == 0 else 1
+        expected_rc = 0 if codes.get("adr") == 0 and codes.get("docops") == 0 and codes.get("code", 0) == 0 else 1
         if codes["shared"] != expected_rc:
             problems.append("shared_checks.py returned %s, its checks give %s" % (codes["shared"], expected_rc))
     return problems
@@ -404,9 +437,13 @@ def expected_hook_lines(old):
     return kept[:end] + block + kept[end:]
 
 
-def compare(old, new, transition, declared_changed=False):
+def compare(old, new, transition, declared_changed=False, adds_code=False):
     """Every difference between two records of one scenario that is not declared as expected."""
     problems = []
+    if adds_code:  # difference 5
+        new = {**new, "other_lines": [l for l in new["other_lines"] if not l.startswith("CODE CHECK ")],
+               "calls": [c for c in new["calls"] if role(c) != "code"],
+               "hook_lines": [l for l in new["hook_lines"] if l != CODE_RUN]}
     if declared_changed and old["name"] == "wrong-pin":
         def loose(text):
             return re.sub(r"(upstream provenance +)[^)]*\)", r"\1<ANY>)", text)
@@ -521,15 +558,16 @@ def main(argv=None):
         print("own check: gitleaks is a stub; no real secret scan runs%s" % ("" if "no-gitleaks" in names else "; no-gitleaks SKIP: a real gitleaks is on PATH"))
         declared_changed = any(lab.blob_sha256(lab.commit_of["old"], p) != lab.blob_sha256(lab.commit_of["new"], p) for p in lab.declared)
         old = lab.run_set(lab.old, "old", names)
-        new = lab.run_set(lab.new, "new", names + (RUNNER if transition else []))
+        new = lab.run_set(lab.new, "new", names + (RUNNER if transition else []) + (CODE_ONLY if lab.code["new"] else []))
+        adds_code = lab.code["new"] and not lab.code["old"]
         print("\n== G-3, G-4, G-5, G-12: each run alone (verdict, reason, input bytes, start order, wrapper result) ==")
         for label, records, shared in (("old", old, not transition), ("new", new, True)):
             print(" %s side" % label)
             for name, rec in records.items():
-                report("validate " + label, name, validate(rec, shared))
+                report("validate " + label, name, validate(rec, shared, lab.code[label]))
         print("\n== G-2, G-10: old against new ==")
         for name in names:
-            report("compare", name, compare(old[name], new[name], transition, declared_changed))
+            report("compare", name, compare(old[name], new[name], transition, declared_changed, adds_code))
         print("\n== checks started by the new side, in start order ==")
         for name, rec in new.items():
             print("  %-16s %-7s %s" % (name, "pushed" if rec["pushed"] else "blocked", [role(c) for c in rec["calls"]]))
@@ -549,7 +587,7 @@ def main(argv=None):
         report("rollback", "restored state", problems)
         back = lab.run_set(rb, "old", names)
         for name in names:
-            report("after rollback", name, validate(back[name], not transition) + compare(old[name], back[name], False))
+            report("after rollback", name, validate(back[name], not transition, lab.code["old"]) + compare(old[name], back[name], False))
         if args.out:
             os.makedirs(args.out, exist_ok=True)
             with open(os.path.join(args.out, "records.json"), "w") as handle:
