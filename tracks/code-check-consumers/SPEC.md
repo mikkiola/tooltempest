@@ -103,10 +103,10 @@ Before the sprint, `git status` is clean in the working copy and `python3 script
 - [ ] The push command, the Ruff command, the row of the shared file, their tests, README, the consumer contract, and the experiment on isolated Archi-KG copies with the rollback: K-1, K-2, K-3, K-4, K-5, K-8, K-9 (risk: high)
   verify: python3 -B -m unittest discover -s tests/codecheck -t tests/codecheck
   done-when: the suite and `tests/shared_checks` exit 0, `python3 scripts/check_manifest.py` exits 0, and `ACC` prints `RESULT: PASS`
-  status: not started
+  status: implemented; suites and `ACC` passed on Linux, external review pending
   drift: goal 0.0, constraint 0.0, scope 0.0, combined 0.0
 
 ## Open Questions / Decisions Needed
 
 - Limit, for the Owner: the check targets the Python version of the checker. A consumer that allows an older Python can pass syntax that the older version rejects.
-- Not verified: the experiment on macOS; it runs on the Owner's Mac before activation.
+- Not verified: the suites and the experiment of this sprint on macOS; they run on the Owner's Mac before activation.
