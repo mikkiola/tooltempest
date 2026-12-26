@@ -111,7 +111,7 @@ EXPECT = {
     "no-gitleaks": (True, ["gitleaks not installed", "All hard checks passed"]),
     "missing-runner": (False, ["[tt-pin] BLOCKED", INTEGRITY]),
     "modified-runner": (False, ["[tt-pin] BLOCKED", INTEGRITY]),
-    "code-breakage": (False, ["F821", "Blocked by: Code check."]),
+    "code-breakage": (False, ["F821", "Blocked by: DocOps check, Code check."]),
     "cut-checker": (False, ["[tt-pin] BLOCKED", INTEGRITY]),
 }
 # name: role -> (exit status, what that check itself must print). A role that is not named must exit 0.
@@ -126,7 +126,8 @@ REASONS = {
     "missing-runner": {"pin": (1, ["`tooling.py verify` exited 1 (" + INTEGRITY])},
     "modified-runner": {"pin": (1, ["`tooling.py verify` exited 1 (" + INTEGRITY])},
     "own-check-fails": {"own": (1, [])},
-    "code-breakage": {"code": (1, ["F821", "CODE CHECK BLOCKED"])},
+    # DocOps blocks it too: a changed code path needs an impact report.
+    "code-breakage": {"docops": (1, ["IMPACT_REPORT_REQUIRED"]), "code": (1, ["F821", "CODE CHECK BLOCKED"])},
     "cut-checker": {"pin": (1, ["`tooling.py verify` exited 1 (" + INTEGRITY])},
 }
 PIN_BLOCKS = {"wrong-pin", "missing", "modified", "missing-runner", "modified-runner", "cut-checker"}
