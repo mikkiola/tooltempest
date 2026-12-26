@@ -6,7 +6,6 @@ in its work tree, and the checker comes from a separate ToolTempest repository n
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import io
 import json
 import os
@@ -309,7 +308,7 @@ class ChangedTests(unittest.TestCase):
 
     def key_path(self, key):
         os.makedirs(self.attempts_dir(), exist_ok=True)
-        return os.path.join(self.attempts_dir(), hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".json")
+        return checker._attempt_path(self.attempts_dir(), key)
 
     def test_an_unwritable_attempt_store_asks_the_owner_at_the_first_attempt(self):
         self.installed()
@@ -321,7 +320,10 @@ class ChangedTests(unittest.TestCase):
     def test_a_damaged_stored_count_asks_the_owner(self):
         self.installed()
         self.mac.write_files({"a.py": BAD})
-        for damaged in ("not json", "[]", '{"hash": "h"}', '{"hash": "h", "count": "3"}'):
+        digest = "0" * 64
+        for damaged in ("not json", "[]", '{"hash": "h"}', '{"hash": "%s", "count": "3"}' % digest,
+                        '{"hash": "%s", "count": -1}' % digest, '{"hash": "%s", "count": 0}' % digest,
+                        '{"hash": null, "count": 1}', '{"hash": [], "count": 1}', '{"hash": "h", "count": 1}'):
             with open(self.key_path("k4"), "w") as handle:
                 handle.write(damaged)
             self.assert_stops_for_an_uncontrolled_count("k4")
@@ -334,10 +336,10 @@ class ChangedTests(unittest.TestCase):
 
     def test_a_count_that_is_read_but_not_stored_is_reported(self):
         with tempfile.TemporaryDirectory() as directory:
-            self.assertEqual((1, None), checker._count_attempt(directory, "k6", "a"))
+            self.assertEqual((1, None), checker._count_attempt(directory, "k6", "a" * 64))
             with mock.patch.object(checker.os, "replace", side_effect=OSError("disk full")):
-                self.assertEqual((1, None), checker._count_attempt(directory, "k6", "a"))  # nothing to store
-                count, error = checker._count_attempt(directory, "k6", "b")
+                self.assertEqual((1, None), checker._count_attempt(directory, "k6", "a" * 64))  # nothing to store
+                count, error = checker._count_attempt(directory, "k6", "b" * 64)
             self.assertEqual(2, count)
             self.assertIn("disk full", str(error))
 

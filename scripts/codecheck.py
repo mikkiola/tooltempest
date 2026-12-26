@@ -538,6 +538,15 @@ def _attempt_path(directory, key):
     return os.path.join(directory, hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".json")
 
 
+def _is_attempt_record(stored):
+    """A record as `_count_attempt` writes it: a SHA-256 hex hash and a count of at least 1."""
+    if not isinstance(stored, dict):
+        return False
+    digest, count = stored.get("hash"), stored.get("count")
+    return (isinstance(digest, str) and len(digest) == 64 and set(digest) <= set("0123456789abcdef")
+            and type(count) is int and count >= 1)
+
+
 def _count_attempt(directory, key, digest):
     """Store the attempt of this key. A run with the stored hash adds nothing.
 
@@ -552,8 +561,9 @@ def _count_attempt(directory, key, digest):
         stored = {"hash": None, "count": 0}
     except (OSError, ValueError) as exc:
         return None, exc
-    if not isinstance(stored, dict) or "hash" not in stored or type(stored.get("count")) is not int:
-        return None, "the stored count is damaged: %s" % path
+    else:
+        if not _is_attempt_record(stored):
+            return None, "the stored count is damaged: %s" % path
     count = stored["count"]
     if stored["hash"] != digest:
         count += 1
