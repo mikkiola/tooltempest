@@ -158,7 +158,8 @@ static scan of ADR-0022; fixtures in `tests/mutable_reads`), `scripts/worktree_c
 cleanup of the universal rules; a maintainer tool, tested in `tests/distribution`), `scripts/evidence.py` (the
 evidence records and the gate over them, ADR-0024: `run` records each command of a repository's `.evidence-checks`,
 `gate` reads the records; with no `.evidence-checks` in the index (`run`) or in the commit tree (`gate`) both print `INERT`, shown by
-`python3 -B -m unittest discover -s tests/evidence -t tests/evidence`), `scripts/check-adr-citation.sh` (the pre-push check of DR-11, ADR-0026: it reads the tip of each pushed ref and exits 2 on any read error; its test `scripts/test_adr_citation_check.py` is delivered with it and runs in `tests/distribution`), `scripts/shared_checks.py` (the common pre-push checks of a consumer run from one place, ADR-0029; tested in `tests/shared_checks`), the DocOps checker files and
+`python3 -B -m unittest discover -s tests/evidence -t tests/evidence`), `scripts/check-adr-citation.sh` (the pre-push check of DR-11, ADR-0026: it reads the tip of each pushed ref and exits 2 on any read error; its test `scripts/test_adr_citation_check.py` is delivered with it and runs in `tests/distribution`), `scripts/shared_checks.py` (the common pre-push checks of a consumer run from one place, ADR-0029; tested in `tests/shared_checks`), the code check (`scripts/codecheck.py`, `scripts/codecheck_launch.py` and
+`scripts/codecheck_push.py`, see "Code check"), the DocOps checker files and
 the tooling bootstrap files above.
 
 ## Reference documentation (added by ADR-0008)
@@ -341,8 +342,8 @@ git config codecheck.enabled true                # turns it on again
 python3 scripts/codecheck.py tree                # checks every tracked Python file of HEAD with the work-tree checker
 ```
 
-A consumer repository pins ToolTempest in `.tooltempest.lock`. There the hook reads the checker from the pinned
-commit, found in the ToolTempest clone that `scripts/tooling.py` uses (`~/.cache/tooltempest/repo`, or the path in
+A consumer repository pins ToolTempest in `.tooltempest.lock`. Where it installs the launcher, the hook reads the
+checker from the pinned commit, found in the ToolTempest clone that `scripts/tooling.py` uses (`~/.cache/tooltempest/repo`, or the path in
 `CODECHECK_SOURCE`), because a consumer does not track its materialized scripts. The lock is read from the local
 default branch. A pinned commit that this clone lacks, or a lock without a full commit id, ends `NOT CHECKED`.
 

@@ -105,7 +105,7 @@ Before the sprint, `git status` is clean in the working copy and `python3 script
 
 ### Sprint 1
 
-- [ ] The push command, the Ruff command, the row of the shared file, their tests, README, the consumer contract, and the experiment on isolated Archi-KG copies with the rollback: K-1, K-2, K-3, K-4, K-5, K-8, K-9 (risk: high)
+- [x] The push command, the Ruff command, the row of the shared file, their tests, README, the consumer contract, and the experiment on isolated Archi-KG copies with the rollback: K-1, K-2, K-3, K-4, K-5, K-8, K-9 (risk: high)
   verify: python3 -B -m unittest discover -s tests/codecheck -t tests/codecheck
   done-when: the suite and `tests/shared_checks` exit 0, `python3 scripts/check_manifest.py` exits 0, and `ACC` prints `RESULT: PASS`
   status: implemented; suites and `ACC` passed on Linux; external reviews 2026-12-27: the first found three defects, the second one defect in the pin check; all four fixed; a third pass over the last fix, allowed by the Owner: no BLOCKER or HIGH, one MEDIUM (the wording of a limit), fixed
