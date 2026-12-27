@@ -1,7 +1,9 @@
-"""The allowlist of scripts/worktree_cleanup.sh names every installed file of MANIFEST.txt.
+"""The lists that must name a new file do name it.
 
-test_cleanup_script.py shows the same through the whole script, but only on macOS. This test runs the
-`allow` function alone, so it fails on every platform when a new payload file is not allowlisted.
+The allowlist of scripts/worktree_cleanup.sh holds every installed file of MANIFEST.txt
+(test_cleanup_script.py shows the same through the whole script, but only on macOS; this test runs the
+`allow` function alone, so it fails on every platform). The candidate step of the code-check workflow
+runs the code check suite on a change of every code check script.
 """
 import os
 import re
@@ -21,6 +23,12 @@ class AllowlistTests(unittest.TestCase):
         done = subprocess.run(["bash", "-c", function + '\nfor p in "$@"; do allow "$p" || echo "$p"; done', "-"] + paths,
                               capture_output=True, text=True, check=True)
         self.assertEqual("", done.stdout)
+
+    def test_the_candidate_step_of_ci_watches_every_code_check_script(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "code-check.yml"), encoding="utf-8") as handle:
+            watched = re.search(r"--name-only \$range -- \\\n(.*?)\)\"; then", handle.read(), re.S).group(1).split()
+        scripts = ["scripts/" + n for n in os.listdir(os.path.join(ROOT, "scripts")) if n.startswith("codecheck")]
+        self.assertEqual([], sorted(set(scripts) - set(watched)))
 
 
 if __name__ == "__main__":

@@ -56,7 +56,7 @@ The pin check of the consumer hook runs before the shared file and verifies the 
 
 Limits, by decision OD-5 or by the boundary of the goal:
 
-- A clone whose hooks are not installed runs no check, the pin check and the secret scan included. The check protects a set-up clone against mistakes, not against a deliberate bypass.
+- A push from a checkout of a commit from before the hook change runs that commit's hook, which does not call the check. A clone whose hooks are not installed runs no check, the pin check and the secret scan included. The check protects a set-up clone against mistakes, not against a deliberate bypass.
 - A breakage in an intermediate commit that the pushed tip no longer holds goes out.
 - The checker judges a push that changes its own pin; the pin check accepts only the pinned files.
 - A consumer that already holds a finding cannot push until the finding is fixed. Archi-KG holds none at `83043a3` (44 files).

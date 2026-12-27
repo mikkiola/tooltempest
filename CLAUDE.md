@@ -154,7 +154,7 @@ behaviour of the check, not that the rule list finds every defect. Run it after 
 `scripts/codecheck.py`, `scripts/codecheck_launch.py` or `scripts/codecheck_push.py` (the code check of a consumer,
 ADR-0030). In CI only the candidate step of
 `.github/workflows/code-check.yml` runs it, when a push or a pull request changes the checker, the
-launcher, the reader, these tests or that workflow.
+launcher, the consumer command, the reader, these tests or that workflow.
 
 CI (`.github/workflows/checks.yml`, ADR-0016) runs `scripts/check_manifest.py`
 and five of the suites above (not `tests/shared_checks` and not `tests/codecheck`, which run as said above) as six
