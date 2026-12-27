@@ -13,6 +13,8 @@ Status: Accepted. The Owner chose this variant on 2026-12-26 in the project thre
 
 In a consumer the code check is one row of the shared pre-push file. It checks every Python file of each pushed commit with the pinned, verified files, without an installed launcher.
 
+It changes one point of ADR-0022: when no pushed tip holds a lock and the work tree does, the pin check judges the installed files against the lock of the work tree instead of skipping. Without this, a push of a branch from before the lock ran unverified checks.
+
 ## Alternatives & Rationale
 
 | Option | Why rejected |

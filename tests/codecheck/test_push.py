@@ -134,6 +134,23 @@ class PushRowTests(unittest.TestCase):
         code, out = self.script(mac, "ruff")
         self.assertEqual(1, code, out)                        # a wrong environment is not overwritten
 
+    def test_K_3_a_ruff_that_does_not_work_stops_and_names_the_command(self):
+        mac = self.consumer(ruff=False)
+        oid = mac.commit({"a.py": GOOD})
+        fake = os.path.join(mac.common, "codecheck", "ruff", checker.RUFF_VERSION, "bin", "ruff")
+        damaged = {"a file that is not a program": b"\x00\x01 not a program",
+                   "fails after --version": ('#!/bin/sh\n[ "$1" = --version ] && echo "ruff %s" && exit 0\nexit 7\n'
+                                             % checker.RUFF_VERSION).encode()}
+        for case, content in damaged.items():
+            mac.write_files({fake: content})
+            os.chmod(fake, 0o755)
+            code, out = self.script(mac, "pre-push", self.line(oid))
+            self.assertEqual(2, code, (case, out))
+            self.assertIn("python3 scripts/codecheck_push.py ruff", out, case)
+            code, out = self.script(mac, "ruff")
+            self.assertEqual(1, code, (case, out))
+            self.assertIn("remove it and run the command again", out, case)
+
     def test_K_4_the_ruff_command_builds_the_environment_and_touches_nothing_else(self):
         mac = self.consumer(ruff=False)
         config = os.path.join(mac.common, "config")

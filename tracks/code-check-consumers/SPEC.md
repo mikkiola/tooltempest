@@ -40,7 +40,7 @@ One new script, `scripts/codecheck_push.py`, and one new row of the shared file.
 
 The row of the shared file is `python3 -B scripts/codecheck_push.py pre-push`, after the DocOps row. The shared file holds no rule of the code check.
 
-The pin check of the consumer hook runs before the shared file and verifies the installed files, `codecheck_push.py`, the checker, and the reader included. That is the protection against a changed or cut-off checker; the script has none of its own.
+The pin check of the consumer hook runs before the shared file and verifies the installed files, `codecheck_push.py`, the checker, and the reader included. That is the protection against a changed or cut-off checker; the script has none of its own. It holds also for a push whose tips hold no lock: the pin check then judges the installed files by the lock of the work tree.
 
 ## Detailed Requirements
 

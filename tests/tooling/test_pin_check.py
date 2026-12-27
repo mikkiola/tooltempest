@@ -399,6 +399,40 @@ class Push(RealInstall):
         self.assertIn("not a consumer tip", out)
         self.assertIn("verify exit 0", out)
 
+    def lockless_commit(self):
+        """A commit with no lock, on its own branch; the work tree goes back to main and keeps its lock."""
+        git(self.root, "checkout", "-q", "--orphan", "old")
+        git(self.root, "rm", "-rq", "--cached", ".")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "before the lock")
+        sha = self.head()
+        git(self.root, "checkout", "-q", "-f", "main")
+        return sha
+
+    def test_tips_without_a_lock_are_judged_by_the_lock_of_the_work_tree(self):
+        old = self.lockless_commit()
+        line = self.line("refs/heads/old", old)
+        rc, out = self.check("push", line)
+        self.assertEqual((rc, "not a consumer tip" in out, "verify exit 0" in out), (0, True, True), out)
+        self.damage("scripts/docops.py")  # the checks that follow would run this file
+        rc, out = self.check("push", line)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("work tree: ", out)
+
+    def test_tips_without_a_lock_from_a_work_tree_without_a_lock_are_skipped(self):
+        old = self.lockless_commit()
+        os.remove(os.path.join(self.root, ".tooltempest.lock"))
+        self.damage("scripts/docops.py")
+        rc, out = self.check("push", self.line("refs/heads/old", old))
+        self.assertEqual((rc, "not a consumer tip" in out, "verify exit" in out), (0, True, False), out)
+
+    def test_a_work_tree_lock_that_is_a_link_blocks(self):
+        old = self.lockless_commit()
+        lock = os.path.join(self.root, ".tooltempest.lock")
+        os.replace(lock, lock + ".real")
+        os.symlink(lock + ".real", lock)
+        rc, out = self.check("push", self.line("refs/heads/old", old))
+        self.assertEqual(rc, 1, out)
+
     def test_an_annotated_tag_is_checked_through_the_commit_it_names(self):
         git(self.root, "tag", "-a", "-m", "release", "v1")
         tag = git(self.root, "rev-parse", "refs/tags/v1")

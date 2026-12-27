@@ -106,8 +106,9 @@ command surface from the checker above.
   (ADR-0022, Decision 5): it reads the lock from the effective index of the commit in progress (or of each pushed
   tip), proves the installed `scripts/tooling.py` by hash against the pinned commit, then the lock's declared files and
   the install receipt, prints the path and hashes it used, and stops on a mismatch or a missing file, with no
-  fallback to another worktree or clone. A tip without a lock is skipped with a message. It fetches nothing
-  and writes nothing in the repository
+  fallback to another worktree or clone. A tip without a lock is skipped with a message; when no pushed tip holds a
+  lock and the work tree does, the install is judged by the lock of the work tree (ADR-0030). It fetches nothing and
+  writes nothing in the repository
 - `schemas/tooling-result.schema.json`, `schemas/tooling-receipt.schema.json`
 
 `verify` and `status` are read-only, never touch the network, and report three

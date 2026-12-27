@@ -86,11 +86,15 @@ def build_ruff(checker, launcher, repo, out):
         os.makedirs(envs, exist_ok=True)
         launcher._build_ruff(version, target, out)
     ruff = os.path.join(target, "bin", "ruff")
-    if not (os.path.isfile(ruff) and launcher._ruff_prints(ruff, version)):
-        out.write("ruff stopped: %s does not print ruff %s; remove it and run the command again\n" % (target, version))
-        return 1
-    if checker.selftest(ruff, out):
-        out.write("ruff stopped: the self-test failed on %s\n" % target)
+    try:
+        if not (os.path.isfile(ruff) and launcher._ruff_prints(ruff, version)):
+            reason = "does not print ruff %s" % version
+        else:
+            reason = "fails the self-test" if checker.selftest(ruff, out) else ""
+    except (OSError, checker.NotChecked) as exc:
+        reason = "does not run (%s)" % exc
+    if reason:
+        out.write("ruff stopped: %s %s; remove it and run the command again\n" % (target, reason))
         return 1
     if not exists:
         os.rename(target, final)
@@ -115,6 +119,8 @@ def main(argv=None, out=None, data=None):
         message = str(exc)
         if checker is not None:
             message = message.replace(checker.INSTALL_HINT, RUFF_HINT)
+            if isinstance(exc, checker.NotChecked) and "Ruff" in message and RUFF_HINT not in message:
+                message += "; " + RUFF_HINT
         out.write("CODE CHECK NOT CHECKED: %s\n" % message)
         return 2
 

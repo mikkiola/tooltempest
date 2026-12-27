@@ -16,7 +16,9 @@ Each fact is read only if the ones before it hold. There is no fallback to anoth
 fetched, and nothing in REPO, in the lock or in the cache is written (a copy of the lock bytes lives in a
 temporary directory for the duration of the `verify` call, because `verify --lock` takes a file). The path and the
 hashes used are printed. A tip without `.tooltempest.lock` is not a consumer tip and is skipped with a message;
-pushing tips that pin different locks is refused, because one installed checker cannot match both.
+pushing tips that pin different locks is refused, because one installed checker cannot match both. When no pushed
+tip holds a lock and the work tree does, the installed files are judged against the lock of the work tree: the
+checks that run after this one are those files (ADR-0030).
 
 Limit: this script and the `tooling_core` modules it imports are installed files too. They are covered by step 4
 (the receipt check hashes them against the pinned blobs) but not before they run; a copy altered to lie is outside
@@ -161,6 +163,17 @@ def lock_at_tip(store, sha):
     return store.read_blob(entry.oid) if entry else None
 
 
+def lock_in_worktree(root):
+    """The bytes of the lock file of the work tree, or None when it has none."""
+    path = os.path.join(root, LOCK)
+    if not os.path.lexists(path):
+        return None
+    if os.path.islink(path) or not os.path.isfile(path):
+        raise Block("%s of the work tree is not a regular file" % LOCK)
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
 def run(mode, root, stdin, source):
     store = ObjectStore(root)
     try:
@@ -185,6 +198,10 @@ def run(mode, root, stdin, source):
                         "separately" % "; ".join(",".join(refs) for refs in groups.values()))
         for raw, refs in groups.items():
             check_lock(root, ",".join(refs), raw, source)
+        if tips and not groups:
+            raw = lock_in_worktree(root)
+            if raw is not None:
+                check_lock(root, "work tree", raw, source)
         return 0
     finally:
         store.close()
