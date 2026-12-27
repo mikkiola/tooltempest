@@ -1,6 +1,6 @@
 # ADR-0030: A Consumer Runs the Code Check from Its Pinned Files
 
-Status: Accepted. The Owner chose this variant on 2026-12-26 in the project thread (not verifiable from the repository).
+Status: Accepted. The Owner chose this variant on 2026-12-26 in the project thread (not verifiable from the repository). The change to one point of ADR-0022 under Decision answers a code review finding of 2026-12-27.
 
 ## Context & Constraints
 
