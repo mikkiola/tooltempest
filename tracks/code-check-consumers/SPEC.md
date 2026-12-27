@@ -56,7 +56,12 @@ The pin check of the consumer hook runs before the shared file and verifies the 
 
 Limits, by decision OD-5 or by the boundary of the goal:
 
-- A Ruff that prints the right version and then malformed results stops the push without naming the command. A push from a checkout of a commit from before the hook change runs that commit's hook, which does not call the check. A clone whose hooks are not installed runs no check, the pin check and the secret scan included. The check protects a set-up clone against mistakes, not against a deliberate bypass.
+- K-3 is not met for some malformed results of a Ruff that prints the right version (for example `[null]`): the push stops, but the output does not name the command.
+- A push from a checkout of a commit from before the hook change runs that commit's hook, which does not call the check.
+- A clone whose hooks are not installed runs no check, the pin check and the secret scan included. The check protects a set-up clone against mistakes, not against a deliberate bypass: a substituted Ruff that reports no findings passes.
+- One accidental breakage stops the push; two at once can pass, for example an emptied pin check and an emptied check script, or a tip and a work tree without a lock together with an emptied check script. An emptied pin check verifies nothing and prints nothing.
+- The check selects files whose name ends in `.py` or `.pyi`, in lower case only.
+- With `PYTHONOPTIMIZE=2` in the environment the pin check fails and the push stops.
 - A breakage in an intermediate commit that the pushed tip no longer holds goes out.
 - The checker judges a push that changes its own pin; the pin check accepts only the pinned files.
 - A consumer that already holds a finding cannot push until the finding is fixed. Archi-KG holds none at `83043a3` (44 files).
@@ -103,7 +108,7 @@ Before the sprint, `git status` is clean in the working copy and `python3 script
 - [ ] The push command, the Ruff command, the row of the shared file, their tests, README, the consumer contract, and the experiment on isolated Archi-KG copies with the rollback: K-1, K-2, K-3, K-4, K-5, K-8, K-9 (risk: high)
   verify: python3 -B -m unittest discover -s tests/codecheck -t tests/codecheck
   done-when: the suite and `tests/shared_checks` exit 0, `python3 scripts/check_manifest.py` exits 0, and `ACC` prints `RESULT: PASS`
-  status: implemented; suites and `ACC` passed on Linux; external reviews 2026-12-27: the first found three defects, the second one defect in the pin check; all four fixed; a third pass over the last fix, allowed by the Owner, is pending
+  status: implemented; suites and `ACC` passed on Linux; external reviews 2026-12-27: the first found three defects, the second one defect in the pin check; all four fixed; a third pass over the last fix, allowed by the Owner: no BLOCKER or HIGH, one MEDIUM (the wording of a limit), fixed
   drift: goal 0.0, constraint 0.0, scope 0.0, combined 0.0
 
 ## Open Questions / Decisions Needed
