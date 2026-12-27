@@ -29,6 +29,7 @@ Exit 0: passed, or skipped. Exit 1: blocked. Exit 2: usage or internal failure, 
 import argparse
 import hashlib
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -164,14 +165,20 @@ def lock_at_tip(store, sha):
 
 
 def lock_in_worktree(root):
-    """The bytes of the lock file of the work tree, or None when it has none."""
+    """The bytes of the lock file of the work tree, or None when it has none. Only a file that does not exist is
+    none: every other failure to read it blocks."""
     path = os.path.join(root, LOCK)
-    if not os.path.lexists(path):
-        return None
-    if os.path.islink(path) or not os.path.isfile(path):
-        raise Block("%s of the work tree is not a regular file" % LOCK)
-    with open(path, "rb") as handle:
-        return handle.read()
+    try:
+        try:
+            mode = os.lstat(path).st_mode
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(mode):
+            raise Block("%s of the work tree is not a regular file" % LOCK)
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError as exc:
+        raise Block("%s of the work tree cannot be read: %s" % (LOCK, exc))
 
 
 def run(mode, root, stdin, source):

@@ -8,6 +8,9 @@ damaging the real install in that one way and asserted by the exit code and the 
 combine two failures are decided by the order in `decide()`, which the table pins. Linked worktrees, a main
 checkout that is behind, the effective index, and a source without the pin are covered. The check itself must change nothing it reads and fetch nothing.
 """
+import contextlib
+import errno
+import io
 import itertools
 import json
 import os
@@ -16,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from tooling_helpers import (REPO_ROOT, SCRIPTS_DIR, Consumer, Upstream, clean_env, run_tooling, sha256, tree_digest)
 
@@ -432,6 +436,23 @@ class Push(RealInstall):
         os.symlink(lock + ".real", lock)
         rc, out = self.check("push", self.line("refs/heads/old", old))
         self.assertEqual(rc, 1, out)
+
+    def test_a_work_tree_lock_that_cannot_be_read_blocks(self):
+        line = self.line("refs/heads/old", self.lockless_commit())
+        self.damage("scripts/docops.py")
+        lock = os.path.join(os.path.realpath(self.root), ".tooltempest.lock")
+        real = {"os.lstat": os.lstat, "builtins.open": open}
+        for name, function in real.items():
+            def failing(path, *args, _function=function, **kwargs):
+                if str(path) == lock:
+                    raise OSError(errno.EIO, "Input/output error", lock)
+                return _function(path, *args, **kwargs)
+            out = io.StringIO()
+            with self.subTest(failing=name):
+                with mock.patch(name, failing), mock.patch("sys.stdin", io.StringIO(line)), contextlib.redirect_stdout(out):
+                    rc = tt_pin_check.main(["push", "--root", str(self.root), "--source", str(self.upstream.root)])
+                self.assertEqual(rc, 1, out.getvalue())
+                self.assertIn("of the work tree cannot be read", out.getvalue())
 
     def test_an_annotated_tag_is_checked_through_the_commit_it_names(self):
         git(self.root, "tag", "-a", "-m", "release", "v1")
