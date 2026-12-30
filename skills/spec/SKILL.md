@@ -194,7 +194,8 @@ rules; this skill adds only the layout that `docops check` accepts:
   requirement ID, under a level-2 heading. The checker reads a table line as
   plain text. Write no `<name>` placeholder in the SPEC, not even inside backticks
   or a table cell: the checker denies it as HTML.
-- The external review of SP-9 is the Owner's Codex run.
+- You launch the external review of SP-9 yourself; the Owner does not relay it.
+  This also holds where a pinned SP-9 still says that the Owner runs it (RV-13).
 
 ### Step 4b: Trace the SPEC Before You Call It Written
 
@@ -219,10 +220,11 @@ do this self-trace and fix what it finds in the same SPEC:
 ### Step 5: Guidance
 
 When the design in the specification has had no external review yet, write the
-package of SP-9 after writing the specification, and stop before implementation:
-tell the user where the package is and that implementation starts after the
-verdict of the last external review pass of the design (SP-10). Once the design
-has the verdict of its last pass, tell the user:
+package of SP-9 after writing the specification, launch the external review
+yourself (RV-13), and stop before implementation: tell the user the verdict, the
+findings you checked, the decisions that need the user, and that implementation
+starts after the verdict of the last external review pass of the design (SP-10).
+Once the design has the verdict of its last pass, tell the user:
 
 > "The specification is written. Before each sprint, the session that implements it runs the check in the SPEC's `## Sprint Start` section and brings you every guess and conflict it finds as one list of questions; your answers enter the SPEC through `/spec` before that sprint starts. Start implementation in a new session with the following command:"
 > ```
