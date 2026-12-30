@@ -194,7 +194,7 @@ rules; this skill adds only the layout that `docops check` accepts:
   requirement ID, under a level-2 heading. The checker reads a table line as
   plain text. Write no `<name>` placeholder in the SPEC, not even inside backticks
   or a table cell: the checker denies it as HTML.
-- You launch the external review of SP-9 yourself; the Owner does not relay it.
+- You launch the Codex run of SP-9 yourself; the Owner does not relay it.
   This also holds where a pinned SP-9 still says that the Owner runs it (RV-13).
 
 ### Step 4b: Trace the SPEC Before You Call It Written
