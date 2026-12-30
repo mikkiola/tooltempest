@@ -1,8 +1,7 @@
 ---
 name: spec
-description: "SPEC-based development interview — generates a detailed SPEC.md specification through in-depth questions. Triggers on: spec, specification, interview, feature design. NOT for: direct implementation, simple edits, writing code."
+description: "SPEC-based development interview. Creates or changes the root SPEC.md of the repository. Run only when the Owner explicitly asks to prepare or change a specification (SP-2), in any wording. NOT for: discussing or reading an existing SPEC, implementation, simple edits, writing code."
 user-invocable: true
-disable-model-invocation: true
 allowed-tools: Read, Write, Edit, Bash(git rev-parse --show-toplevel)
 ---
 
@@ -43,7 +42,7 @@ by an unconfirmed model/auth switch during a similar conflict.
 This is Anthropic engineer Thariq's SPEC-based development workflow.
 
 ## Triggers
-- "spec", "specification", "interview", "feature design"
+- Only the Owner's explicit request to prepare or change a specification (SP-2)
 
 ## Workflow
 
