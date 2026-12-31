@@ -112,7 +112,7 @@ Needed`, not into a requirement.
 
 - **No obvious questions**: skip anything clear-cut, like "which language should we use?"
 - **Go deep**: examine every area; the number of Owner questions is not a goal
-- **Continuous interview**: continue until no Owner decision is missing
+- **Continuous interview**: continue until each Owner decision is answered or recorded as an open question
 - **1-2 questions at a time**: to make it easy for the user to answer
 
 ### Step 4: Write the Specification
