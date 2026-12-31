@@ -1,8 +1,7 @@
 ---
 name: spec
-description: "SPEC-based development interview — generates a detailed SPEC.md specification through in-depth questions. Triggers on: spec, specification, interview, feature design. NOT for: direct implementation, simple edits, writing code."
+description: "SPEC-based development interview. Creates or changes the root SPEC.md of the repository. Run only when the Owner explicitly asks to prepare or change a specification (SP-2), in any wording. NOT for: discussing or reading an existing SPEC, implementation, simple edits, writing code."
 user-invocable: true
-disable-model-invocation: true
 allowed-tools: Read, Write, Edit, Bash(git rev-parse --show-toplevel)
 ---
 
@@ -43,7 +42,7 @@ by an unconfirmed model/auth switch during a similar conflict.
 This is Anthropic engineer Thariq's SPEC-based development workflow.
 
 ## Triggers
-- "spec", "specification", "interview", "feature design"
+- Only the Owner's explicit request to prepare or change a specification (SP-2)
 
 ## Workflow
 
@@ -65,6 +64,8 @@ skill creates or updates only that file.
    use. Do not fall back to the current directory.
 2. If `<root>/SPEC.md` exists: read it and start the interview. The
    specification you write in Step 4 replaces its content in the same file.
+   Keep every recorded requirement and Owner decision; change or remove one
+   only with the Owner's decision.
 3. If it does not exist: ask the user for the basic idea, then create the
    draft at `<root>/SPEC.md`.
 4. Never create a nested or second `SPEC.md`, in a subdirectory, in a
@@ -75,7 +76,14 @@ skill creates or updates only that file.
 
 ### Step 2: In-Depth Interview
 
-**You must use the AskUserQuestion tool** to ask about the following areas:
+Cover the following areas. Answer each technical question yourself from the
+goal of the task, the agreed requirements, the repository, and the principle of
+the smallest sufficient solution, and record your choice in the SPEC under
+`## Agent Decisions`, never as an Owner decision. Ask the Owner, with the AskUserQuestion
+tool, only for a decision that affects the goal, the scope, money, privacy, or
+an irreversible consequence, or that WR-20 of the universal rules lists. An
+Owner question without an answer goes to `## Open Questions / Decisions
+Needed`, not into a requirement.
 
 1. **Technical Implementation**
    - What tech stack to use
@@ -92,7 +100,7 @@ skill creates or updates only that file.
    - Scalability issues
    - Maintenance complexity
    - Risk class of each milestone (SP-8)
-   - For shared state, spend, or a write to disk, ask: what happens when two
+   - For shared state, spend, or a write to disk, decide: what happens when two
      runs start at the same time, and when a run stops in the middle of a write?
 
 4. **Trade-offs**
@@ -103,8 +111,8 @@ skill creates or updates only that file.
 ### Step 3: Questioning Rules
 
 - **No obvious questions**: skip anything clear-cut, like "which language should we use?"
-- **Go deep**: 40+ questions is acceptable
-- **Continuous interview**: keep asking until complete
+- **Go deep**: examine every area; the number of Owner questions is not a goal
+- **Continuous interview**: continue until each Owner decision is answered or recorded as an open question
 - **1-2 questions at a time**: to make it easy for the user to answer
 
 ### Step 4: Write the Specification
@@ -213,8 +221,8 @@ do this self-trace and fix what it finds in the same SPEC:
    every line it touches in the same change.
 3. For each requirement that touches shared state, spend, or a write to disk,
    state what happens when two runs start at the same time and when a run stops
-   in the middle of a write. Take the behavior from the Owner's answer to the
-   Step 2 question. Without an answer, add the question to
+   in the middle of a write. Take the behavior from the Step 2 decision. When
+   that decision is the Owner's and has no answer, add the question to
    `## Open Questions / Decisions Needed` instead of choosing a behavior.
 
 ### Step 5: Guidance
